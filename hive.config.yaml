@@ -1,0 +1,46 @@
+# Every threshold, limit and mechanism switch of this hive. Schema: HiveConfig in packages/contracts.
+# Check it with: npm run hive -- config
+# The queen may propose changes to `regulation` and `apps.*.quotas` (class B plans);
+# `security` and `queen` are changed by a person only. Values are starting points, tuned by load tests.
+
+hive:
+  name: philip-main
+  region: eu-central
+  stage: A                       # A: one server, B: two sites
+
+security:                        # changed by a person only
+  tls: { minVersion: "1.3", hsts: true }
+  tokens: { accessTtl: 15m, refreshTtl: 30d, rotateRefresh: true }
+  cells: { mtls: true, certTtl: 1h, runAsRoot: false, readOnlyFs: true }
+  egress: { default: deny, blockPrivateRanges: true }
+  images: { requireSignature: true }
+  admin: { requireVpn: true, requirePasskey: true }
+  threat:
+    autoRaiseTo: 3               # the guard raises up to 3 by itself
+    autoLowerFrom: 1             # and lowers by itself only from 1
+  audit: { retention: 365d, immutableCopy: true }
+
+regulation:                      # bio-mechanisms, each behind a flag
+  thresholds:   { enabled: true, spread: [0.5, 2.0] }              # (1) spread of thresholds
+  dance:        { enabled: false, poolShare: 0.3 }                 # (2) switched on at stage 4
+  tremble:      { enabled: true, handoffWaitMs: 250, ttl: 30s }    # (3)
+  homeostasis:  { enabled: true, ladder: [cache, scale, degrade, shed] } # (6)
+  winter:       { enabled: true, enterAt: { cpu: 0.85, budget: 1.0 } }  # (7)
+  hygiene:      { enabled: true, anomalySigma: 4, minHistory: 24h }     # (9)
+  hysteresis:   { cooldown: 120s, maxChangePerPlan: 0.2 }
+
+queen:                           # changed by a person only
+  enabled: false                 # switched on at stage 4
+  model: { primary: claude-sonnet-5-5, fallback: none }
+  cycle: 5m
+  maxPlansPerHour: 6
+  autonomy: { startAt: B, minAccuracy: 0.8 }   # trust is earned
+  heartbeat: { every: 5s, electAfter: 15s }
+
+apps:
+  letok:
+    platforms: [web, telegram]
+    origins: ["https://letok.example.com"]
+    capabilities: { data: "^1", stream: "^1", auth: "^1" }
+    quotas: { rpsUser: 10, rpsApp: 2000, storageGb: 5, aiTokensPerDay: 0 }
+    slo: { p95Ms: 150, errorRate: 0.001 }

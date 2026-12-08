@@ -1,0 +1,21 @@
+{
+  "name": "@hive/stream",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "hive.stream: the WebSocket feed of the dashboard, with the guard at the door.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "stress": "node src/stress.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/contracts": "*",
+    "@hive/simulation": "*",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  }
+}

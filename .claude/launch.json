@@ -4,7 +4,7 @@
     {
       "name": "hive",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--", "--port", "5188", "--strictPort"],
+      "runtimeArgs": ["run", "dev", "-w", "@hive/dashboard", "--", "--port", "5188", "--strictPort"],
       "port": 5188
     }
   ]

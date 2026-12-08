@@ -1,0 +1,35 @@
+{
+  "name": "@hive/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The 3D hive: a sphere of cells and four screens over hive.stream.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource-variable/jura": "^5.3.1",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@hive/contracts": "*",
+    "@hive/simulation": "*",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "@react-three/postprocessing": "^3.2.2",
+    "postprocessing": "^6.39.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.1"
+  }
+}

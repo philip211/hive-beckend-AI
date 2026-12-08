@@ -1,0 +1,22 @@
+{
+  "name": "@hive/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The single source of truth: schemas of hive.stream, bus events and cell manifests. Types, validators and JSON Schema all come from here.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./validate": "./src/validate.ts"
+  },
+  "scripts": {
+    "build": "node scripts/emit-json-schema.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "typebox": "^1.4.8"
+  },
+  "devDependencies": {
+    "yaml": "^2.9.1"
+  }
+}

@@ -1,0 +1,3 @@
+"letok-orders" "letok-orders-dev"
+"letok-receipts" "letok-receipts-dev"
+"hive" "hive-dev"

@@ -1,0 +1,26 @@
+{
+  "name": "@hive/cell-orders",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./manifest": "./src/manifest.ts"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file=.env.example --env-file-if-exists=.env src/main.ts",
+    "start": "node --env-file-if-exists=.env src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests --exclude \"**/*.int.test.ts\"",
+    "test:integration": "vitest run int.test"
+  },
+  "dependencies": {
+    "@hive/cell-kit": "*",
+    "@hive/contracts": "*",
+    "typebox": "^1.4.8"
+  },
+  "devDependencies": {
+    "@nats-io/jetstream": "^3.5.0",
+    "@testcontainers/postgresql": "^12.2.2",
+    "testcontainers": "^12.2.2"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@hive/cell-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Everything a cell needs and should not write itself: manifest, health and readiness, metrics, graceful shutdown, the transactional outbox, idempotent consumers on JetStream and trace propagation.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --exclude \"**/*.int.test.ts\"",
+    "test:integration": "vitest run int.test"
+  },
+  "dependencies": {
+    "@hive/contracts": "*",
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
+    "@opentelemetry/api": "^1.10.0",
+    "pg": "^8.23.1",
+    "typebox": "^1.4.8"
+  },
+  "devDependencies": {
+    "@testcontainers/postgresql": "^12.2.2",
+    "@types/pg": "^8.23.1",
+    "testcontainers": "^12.2.2"
+  }
+}
