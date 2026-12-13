@@ -19,7 +19,7 @@ const apply = (message: Parameters<ReturnType<typeof store>['applyMessage']>[0])
 
 describe('hive store', () => {
   beforeEach(() => {
-    useHiveStore.setState({ order: [], cells: {}, events: [], dances: [], pings: [], selectedId: null, pinnedGroup: null, screen: 'overview', mechanismPin: null })
+    useHiveStore.setState({ order: [], cells: {}, events: [], dances: [], pings: [], queenPulses: [], selectedId: null, pinnedGroup: null, screen: 'overview', mechanismPin: null })
     apply({ type: 'snapshot', cells: [cell('a'), cell('b'), cell('c', { group: 'orders' })] })
   })
 
@@ -57,6 +57,17 @@ describe('hive store', () => {
     apply({ type: 'signal', signal: { kind: 'dance', cellId: 'a', cellIds: ['b', 'c'], detail: 'Мафия', at: 1 } })
     expect(store().dances[0]).toMatchObject({ from: 'a', to: ['b', 'c'], app: 'Мафия' })
     expect(store().events).toHaveLength(0)
+  })
+
+  it('sends a pulse out from the queen to the cells a decision reaches, and in from a trembling cell', () => {
+    apply({ type: 'signal', signal: { kind: 'plan-approved', cellIds: ['a', 'b'], detail: 'План', at: 1 } })
+    apply({ type: 'signal', signal: { kind: 'tremble', cellId: 'c', at: 2 } })
+    expect(store().queenPulses.map(({ direction, cellIds }) => ({ direction, cellIds }))).toEqual([
+      { direction: 'in', cellIds: ['c'] },
+      { direction: 'out', cellIds: ['a', 'b'] },
+    ])
+    apply({ type: 'signal', signal: { kind: 'plan-approved', detail: 'Без охвата', at: 3 } })
+    expect(store().queenPulses).toHaveLength(2)
   })
 
   it('turns a tripped breaker into a journal line and a ping on its cell', () => {

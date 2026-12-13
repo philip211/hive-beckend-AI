@@ -6,7 +6,7 @@ type SparklineProps = {
   height: number
   /** Fixed top of the scale; by default the largest value. */
   max?: number
-  tone?: 'glacier' | 'ember'
+  tone?: 'glacier' | 'ember' | 'honey'
   label: string
 }
 

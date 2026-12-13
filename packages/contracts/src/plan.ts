@@ -14,14 +14,24 @@ import { Type, type Static } from 'typebox'
  * - A, reversible and small: needs the quorum
  * - B, structural: quorum and a canary
  * - C, irreversible or widening rights: quorum and a person
+ *
+ * Storage evolution (ADR-0009): the less reversible a change to how data is kept, the less autonomy.
+ * A schema change goes expand/contract, so until contract the old shape is kept and revert-expand
+ * can return to it. An index is easy to drop but slows every write to its table, so it is B: it is
+ * checked on a masked copy first, which is its canary.
  */
 export const OPERATION_RISK = {
   'scale-instances': 'A',
   'reassign-instances': 'A',
-  'add-index': 'A',
+  'set-cache': 'A',
+  'drop-index': 'A',
+  'add-index': 'B',
   'create-cell': 'B',
   'additive-schema-change': 'B',
   'tune-thresholds': 'B',
+  'revert-expand': 'B',
+  'partition-table': 'C',
+  'promote-jsonb-field': 'C',
   'destructive-migration': 'C',
   'expand-manifest': 'C',
   swarm: 'C',
@@ -40,7 +50,7 @@ export const PlanOp = Type.Object(
 )
 export type PlanOp = Static<typeof PlanOp>
 
-export const PLAN_KINDS = ['capacity', 'rebalance', 'schema', 'new-capability', 'thresholds', 'swarm', 'budget'] as const
+export const PLAN_KINDS = ['capacity', 'rebalance', 'schema', 'storage', 'new-capability', 'thresholds', 'swarm', 'budget'] as const
 
 export const Plan = Type.Object(
   {

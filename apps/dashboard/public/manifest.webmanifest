@@ -1,0 +1,15 @@
+{
+  "name": "Улей — консоль",
+  "short_name": "Улей",
+  "description": "Консоль улья: соты, проекты, планы, тревоги.",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#03080d",
+  "theme_color": "#03080d",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

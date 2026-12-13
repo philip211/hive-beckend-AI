@@ -5,6 +5,8 @@ import { EventList } from './EventList'
 import { plural } from './format'
 import { useNow } from './hooks'
 import { chainOf, chainSizes, countSince, filterJournal, JOURNAL_TOPICS, type JournalTopic } from './journal'
+import { Empty } from './Empty'
+import { StorageView } from './StorageView'
 
 /** The last five minutes in five numbers, beside the journal. */
 export const JournalSummary = () => {
@@ -39,8 +41,34 @@ export const JournalSummary = () => {
   )
 }
 
-/** The whole journal, newest first, filtered by topic and group. Pointing at a line lights its cell. */
+const VIEWS = [
+  { id: 'events', label: 'События' },
+  { id: 'storage', label: 'Хранилище' },
+] as const
+
+/** The journal screen's panel: what happened in the hive, or how its storage has evolved. */
 export const JournalPanel = () => {
+  const { view, setView } = useHiveStore(useShallow((state) => ({ view: state.journalView, setView: state.setJournalView })))
+  return (
+    <aside className="journal" aria-label="Журнал">
+      <div className="frame">
+        <div className="frame__inner journal__inner">
+          <span className="order-switch journal__views" role="group" aria-label="Что показывать в журнале">
+            {VIEWS.map((item) => (
+              <button key={item.id} type="button" aria-pressed={view === item.id} onClick={() => setView(item.id)}>
+                {item.label}
+              </button>
+            ))}
+          </span>
+          {view === 'events' ? <JournalEvents /> : <StorageView />}
+        </div>
+      </div>
+    </aside>
+  )
+}
+
+/** The whole journal, newest first, filtered by topic and group. Pointing at a line lights its cell. */
+const JournalEvents = () => {
   const { events, cells, hover } = useHiveStore(useShallow((state) => ({ events: state.events, cells: state.cells, hover: state.hover })))
   const [topic, setTopic] = useState<JournalTopic>('all')
   const [group, setGroup] = useState<string | null>(null)
@@ -53,9 +81,7 @@ export const JournalPanel = () => {
   const shown = chain ?? filtered
 
   return (
-    <aside className="journal" aria-labelledby="journal-title">
-      <div className="frame">
-        <div className="frame__inner journal__inner">
+    <>
           <header className="journal__head">
             <h2 id="journal-title" className="section-title">
               Журнал улья
@@ -107,13 +133,11 @@ export const JournalPanel = () => {
             {shown.length ? (
               <EventList events={shown} causes chains={{ sizes, open: trace, onOpen: setTrace }} />
             ) : (
-              <p className="inspector__empty">
+              <Empty className="inspector__empty">
                 {events.length ? 'Под этот фильтр записей нет. Попробуйте «Все» или другую группу.' : 'Журнал пока пуст.'}
-              </p>
+              </Empty>
             )}
           </div>
-        </div>
-      </div>
-    </aside>
+    </>
   )
 }

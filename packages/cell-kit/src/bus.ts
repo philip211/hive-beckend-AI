@@ -1,5 +1,6 @@
 import {
   AUDITED_SYSTEM_TOPICS,
+  STORAGE_TOPICS,
   deadLetterTopic,
   LATEST_ONLY_SYSTEM_TOPICS,
   type CellManifest,
@@ -9,7 +10,7 @@ import {
   type SignalDefinition,
 } from '@hive/contracts'
 import { compileCheck } from '@hive/contracts/validate'
-import { AckPolicy, DeliverPolicy, jetstream, jetstreamManager, RetentionPolicy, StorageType, type JsMsg, type StreamConfig } from '@nats-io/jetstream'
+import { AckPolicy, DeliverPolicy, DiscardPolicy, jetstream, jetstreamManager, RetentionPolicy, StorageType, type JsMsg, type StreamConfig } from '@nats-io/jetstream'
 import { connect, headers, nanos, type NatsConnection } from '@nats-io/transport-node'
 import type { Static, TObject } from 'typebox'
 import type { Log } from './log.ts'
@@ -19,11 +20,14 @@ import { inSpan, SpanKind } from './trace.ts'
 import type { Vitals } from './vitals.ts'
 
 /**
- * The bus: NATS with JetStream. Four streams, one per kind of traffic:
+ * The bus: NATS with JetStream. Streams, one per kind of traffic; HIVE_APP and HIVE_DLQ live in each app's
+ * own account (appStreams), the rest in the hive's (SYSTEM_STREAMS):
  * - HIVE_APP     app.>                 business events, a week, deduplicated by event id
  * - HIVE_SYS     hive.sys.(audited)    registrations, threat, winter, plans: a year, for the audit
  * - HIVE_VITALS  vitals and heartbeat  only the latest message per topic, a minute, in memory
  * - HIVE_DLQ     dlq.>                 dead letters, a month, for a person
+ * - HIVE_QUEEN   hive.sys.queen.lease  the queen's election lease: one message, gone after 15 s
+ * - HIVE_STORAGE hive.sys.storage.>    the storage collector's snapshots: two days, enough for the advisor
  * Signals (hive.sig.>) are not stored at all: they fade, and a late one is worth nothing.
  */
 
@@ -31,6 +35,9 @@ export { APP_STREAM }
 export const SYS_STREAM = 'HIVE_SYS'
 export const VITALS_STREAM = 'HIVE_VITALS'
 export const DEAD_LETTER_STREAM = 'HIVE_DLQ'
+export const QUEEN_LEASE_STREAM = 'HIVE_QUEEN'
+export const QUEEN_LEASE_TOPIC = 'hive.sys.queen.lease'
+export const STORAGE_STREAM = 'HIVE_STORAGE'
 
 export type BusOptions = { servers: string; name: string; user?: string; pass?: string }
 
@@ -40,17 +47,37 @@ export const connectBus = ({ servers, name, user, pass }: BusOptions) =>
 
 const DAY = 24 * 60 * 60 * 1000
 
-export const STREAMS: Partial<StreamConfig>[] = [
-  { name: APP_STREAM, subjects: ['app.>'], max_age: nanos(7 * DAY), duplicate_window: nanos(2 * 60 * 1000), storage: StorageType.File },
-  { name: SYS_STREAM, subjects: AUDITED_SYSTEM_TOPICS, max_age: nanos(365 * DAY), duplicate_window: nanos(2 * 60 * 1000), storage: StorageType.File },
-  { name: VITALS_STREAM, subjects: LATEST_ONLY_SYSTEM_TOPICS, max_age: nanos(60 * 1000), max_msgs_per_subject: 1, storage: StorageType.Memory },
-  { name: DEAD_LETTER_STREAM, subjects: ['dlq.>'], max_age: nanos(30 * DAY), storage: StorageType.File },
+const MB = 1024 * 1024
+/** How an app's JetStream disk (its account limit) is split: most for events, a part for dead letters. */
+export const APP_STREAM_SHARE = { events: 0.75, deadLetters: 0.2 } as const
+
+/**
+ * An app's own streams, in its own NATS account, sized to its account's disk. A full stream refuses new
+ * messages instead of dropping old ones it may not have delivered yet: the outbox relay keeps the event
+ * and retries, and a dead letter that cannot be stored is asked for again. One app's burst stops at its
+ * own limit, and the hive and the other apps keep writing.
+ */
+export const appStreams = (fileMb = 512): Partial<StreamConfig>[] => [
+  { name: APP_STREAM, subjects: ['app.>'], max_age: nanos(7 * DAY), duplicate_window: nanos(2 * 60 * 1000), storage: StorageType.File, max_bytes: Math.floor(fileMb * APP_STREAM_SHARE.events) * MB, discard: DiscardPolicy.New },
+  { name: DEAD_LETTER_STREAM, subjects: ['dlq.>'], max_age: nanos(30 * DAY), storage: StorageType.File, max_bytes: Math.floor(fileMb * APP_STREAM_SHARE.deadLetters) * MB, discard: DiscardPolicy.New },
 ]
 
-/** Creates or updates the streams. The admin does this (npm run hive -- up), not the cells. */
-export const ensureStreams = async (nc: NatsConnection) => {
+/** The hive's own streams, in the HIVE account. */
+export const SYSTEM_STREAMS: Partial<StreamConfig>[] = [
+  { name: SYS_STREAM, subjects: AUDITED_SYSTEM_TOPICS, max_age: nanos(365 * DAY), duplicate_window: nanos(2 * 60 * 1000), storage: StorageType.File },
+  { name: VITALS_STREAM, subjects: LATEST_ONLY_SYSTEM_TOPICS, max_age: nanos(60 * 1000), max_msgs_per_subject: 1, storage: StorageType.Memory },
+  // The lease is never deduplicated: each renewal is a new write that names the one it replaces.
+  { name: QUEEN_LEASE_STREAM, subjects: [QUEEN_LEASE_TOPIC], max_age: nanos(15_000), max_msgs_per_subject: 1, duplicate_window: nanos(1_000), storage: StorageType.Memory },
+  { name: STORAGE_STREAM, subjects: STORAGE_TOPICS, max_age: nanos(2 * DAY), storage: StorageType.File },
+]
+
+/** Every stream in one account: a bus without accounts (tests, `nats-server -js`). */
+export const STREAMS: Partial<StreamConfig>[] = [...appStreams(), ...SYSTEM_STREAMS]
+
+/** Creates or updates the streams. The admins do this (npm run hive -- up), not the cells. */
+export const ensureStreams = async (nc: NatsConnection, streams: Partial<StreamConfig>[] = STREAMS) => {
   const jsm = await jetstreamManager(nc)
-  for (const stream of STREAMS) {
+  for (const stream of streams) {
     const config = { ...stream, retention: RetentionPolicy.Limits } as StreamConfig
     try {
       await jsm.streams.info(config.name)
@@ -200,6 +227,7 @@ export const consume = async <Data extends TObject>({
   }
 
   const handleMessage = async (message: JsMsg) => {
+    vitals?.backlog(durable, message.info.pending)
     const traceparent = message.headers?.get('traceparent') || undefined
     await inSpan(`consume ${definition.type}`, { traceparent, kind: SpanKind.CONSUMER, attributes: { 'messaging.destination': message.subject } }, async () => {
       let event: unknown
@@ -215,7 +243,7 @@ export const consume = async <Data extends TObject>({
       if (problem) {
         outcome = { ok: false, invalid: true, reason: problem }
       } else {
-        const done = vitals?.begin()
+        const done = vitals?.consumed()
         try {
           await handle(envelope, { log: eventLog, deliveryCount: message.info.deliveryCount })
           done?.(true)
@@ -256,4 +284,40 @@ export const consume = async <Data extends TObject>({
       await loop
     },
   }
+}
+
+/**
+ * Follows a stream from its start through an ordered consumer: replays what it holds, then reads it
+ * live. `caughtUp` settles once the replay is done (the last delivery had nothing pending, or the
+ * stream had nothing for the subject), so a reader can rebuild its state before it acts on news.
+ * A message that is not JSON, or that the handler fails on, is passed over and reported through `skip`.
+ */
+export const follow = async (
+  nc: NatsConnection,
+  stream: string,
+  subject: string | string[],
+  handle: (event: unknown, subject: string) => void,
+  skip: (subject: string, problem: string) => void = () => {},
+) => {
+  const consumer = await jetstream(nc).consumers.get(stream, { filter_subjects: subject })
+  const messages = await consumer.consume()
+  let markCaughtUp = () => {}
+  const caughtUp = new Promise<void>((resolve) => (markCaughtUp = resolve))
+  // An empty stream delivers nothing at all, so silence for a second also means the replay is done.
+  const quiet = setTimeout(() => markCaughtUp(), 1_000)
+  void (async () => {
+    for await (const message of messages) {
+      try {
+        handle(message.json(), message.subject)
+      } catch (error) {
+        // one bad message must not stop the reader
+        skip(message.subject, error instanceof SyntaxError ? 'not JSON' : (error as Error).message)
+      }
+      if (message.info.pending === 0) {
+        clearTimeout(quiet)
+        markCaughtUp()
+      }
+    }
+  })()
+  return { stop: () => messages.stop(), caughtUp }
 }

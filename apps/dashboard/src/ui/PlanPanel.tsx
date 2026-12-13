@@ -1,7 +1,6 @@
 import { useRef } from 'react'
 import { useHiveStore } from '../state/hiveStore'
 import type { QuorumCheckState, QuorumPlan } from '@hive/contracts'
-import { DecodeText } from './DecodeText'
 import { CHECK_LABEL, CHECK_STATE_LABEL } from './labels'
 
 const STATUS_TEXT: Record<QuorumPlan['status'], string> = {
@@ -10,7 +9,7 @@ const STATUS_TEXT: Record<QuorumPlan['status'], string> = {
   rejected: 'Отклонён',
 }
 
-const CheckIcon = ({ state }: { state: QuorumCheckState }) => (
+export const CheckIcon = ({ state }: { state: QuorumCheckState }) => (
   <svg className={`check-icon check-icon--${state}`} viewBox="0 0 16 16" aria-hidden="true">
     <path d="M8 1.5 13.6 4.75v6.5L8 14.5 2.4 11.25v-6.5Z" fill="none" stroke="currentColor" strokeWidth="1.2" />
     {state === 'passed' && <path d="M5.2 8.2 7.2 10.1 10.9 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />}
@@ -20,8 +19,8 @@ const CheckIcon = ({ state }: { state: QuorumCheckState }) => (
 )
 
 /**
- * The queen writes the score, the quorum decides (5): a plan is shown with its four
- * independent checks and goes onto the bus only when all of them pass.
+ * The queen writes the score, the quorum decides (5): a plan is shown with its independent
+ * checks (and, for a class C plan, a person's confirmation) and goes onto the bus only when all pass.
  */
 export const PlanCard = ({ plan }: { plan: QuorumPlan }) => {
   const passed = plan.checks.filter((check) => check.state === 'passed').length
@@ -32,7 +31,7 @@ export const PlanCard = ({ plan }: { plan: QuorumPlan }) => {
         <span className={`plan-status plan-status--${plan.status}`}>{STATUS_TEXT[plan.status]}</span>
       </header>
       <h3 className="plan-panel__title">
-        <DecodeText text={plan.title} />
+        <span className="arrive" key={plan.title}>{plan.title}</span>
       </h3>
       {plan.reason && <p className="plan-panel__reason">{plan.reason}</p>}
 

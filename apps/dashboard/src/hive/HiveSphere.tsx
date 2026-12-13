@@ -1,11 +1,13 @@
 import { useFrame, type ThreeEvent } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { InstancedBufferAttribute, InstancedMesh } from 'three'
+import { InstancedBufferAttribute, InstancedMesh, Vector3 } from 'three'
 import { selectFocusedGroup, useHiveStore, type Ping } from '../state/hiveStore'
 import type { HiveCell, RolloutStage } from '@hive/contracts'
 import { useReducedMotion } from '../ui/useReducedMotion'
 import { createCellGeometry } from './cellGeometry'
 import { createCellMaterial, setUpCellInstances } from './cellInstances'
+import { birthClock } from './birthClock'
+import { coreLight } from './coreLight'
 import { buildGoldbergCells, cellCountForFrequency, frequencyForCellCount, type SphereCell } from './goldberg'
 import { nearestSlot, scanState, SPHERE_RADIUS, sphereLayout } from './layout'
 import { layerMix } from './sceneLayers'
@@ -78,8 +80,9 @@ const writeTarget = (out: Float32Array, cell: HiveCell | undefined, time: number
         break
       }
       case 'active':
-        out[C.glow] = 0.6 + cell.load * 1.6
-        out[C.fill] = 0.05 + cell.load * 0.3
+        // Kept below the error and tremble levels, so the queen core and the states that need eyes stand out.
+        out[C.glow] = 0.45 + cell.load * 1.25
+        out[C.fill] = 0.05 + cell.load * 0.26
         break
       default:
         out[C.glow] = 0.07 + cell.load * 0.15
@@ -101,6 +104,11 @@ const writeTarget = (out: Float32Array, cell: HiveCell | undefined, time: number
 
 const secondsSince = (moment: number) => Math.min(99, (performance.now() - moment) / 1000)
 
+/** A pointer ray passing this close to the centre is on the queen core, not on a cell. */
+const CORE_HIT_RADIUS = 0.34
+const ORIGIN = new Vector3()
+const onCore = (event: ThreeEvent<PointerEvent | MouseEvent>) => event.ray.distanceToPoint(ORIGIN) < CORE_HIT_RADIUS
+
 /**
  * The hive: a Goldberg sphere where slot i shows the i-th backend cell.
  * One instanced draw call per cell shape; colour, glow, lift, shivers and ripples happen in the shader.
@@ -109,6 +117,8 @@ export const HiveSphere = () => {
   const cellCount = useHiveStore((state) => state.order.length)
   const select = useHiveStore((state) => state.select)
   const hover = useHiveStore((state) => state.hover)
+  const hoverCore = useHiveStore((state) => state.hoverCore)
+  const setScreen = useHiveStore((state) => state.setScreen)
   const reducedMotion = useRef(false)
   reducedMotion.current = useReducedMotion()
 
@@ -155,6 +165,8 @@ export const HiveSphere = () => {
   })
   const ripples = useRef({ next: 0 })
   const introStart = useRef<number | null>(null)
+  // The birth screen replays the intro slower, at the pace of the real launch.
+  const birth = useRef({ nonce: 0, speed: 1 })
 
   const spawnRipple = (slot: number, kind: RippleKind, time: number) => {
     const center = slot >= 0 ? sphereLayout.centers[slot] : undefined
@@ -168,8 +180,12 @@ export const HiveSphere = () => {
   useFrame(({ clock }, delta) => {
     const time = clock.elapsedTime
     introStart.current ??= time
+    if (birthClock.nonce !== birth.current.nonce) {
+      birth.current = { nonce: birthClock.nonce, speed: (INTRO_SPREAD + 0.8) / birthClock.seconds }
+      introStart.current = time
+    }
     const calm = reducedMotion.current
-    const intro = calm ? 100 : time - introStart.current
+    const intro = calm ? 100 : (time - introStart.current) * birth.current.speed
     const introDone = intro > INTRO_SPREAD + 1
     const ease = (rate: number) => 1 - Math.exp(-delta * rate)
 
@@ -186,6 +202,9 @@ export const HiveSphere = () => {
     uniforms.uShake.value = calm ? 0 : layerMix.shake
     uniforms.uAlarm.value = calm ? 99 : secondsSince(pulses.alarm)
     uniforms.uScan.value.set(scanState.y, scanState.strength)
+    uniforms.uCoreLight.value = coreLight.strength
+    uniforms.uCoreColor.value.copy(coreLight.color)
+    uniforms.uCoreFocus.value += ((state.coreHovered ? 1 : 0) - uniforms.uCoreFocus.value) * ease(6)
 
     // hive.alarm: the danger is announced to every cell at once, from several points.
     const remember = memory.current
@@ -299,18 +318,24 @@ export const HiveSphere = () => {
       <mesh
         onPointerMove={(event) => {
           event.stopPropagation()
-          const id = cellIdAt(event)
+          // The queen core sits at the centre: there the pointer reaches her through the cells.
+          const core = onCore(event)
+          const id = core ? null : cellIdAt(event)
+          hoverCore(core)
           hover(id)
-          setCursor(!!id)
+          setCursor(core || !!id)
         }}
         onPointerLeave={() => {
+          hoverCore(false)
           hover(null)
           setCursor(false)
         }}
         onClick={(event) => {
           event.stopPropagation()
           if (event.delta > 4) return
-          select(cellIdAt(event))
+          // A click on the queen opens her mechanism: heartbeat, plans, quorum and the decision journal.
+          if (onCore(event)) setScreen('mechanisms', 10)
+          else select(cellIdAt(event))
         }}
       >
         <sphereGeometry args={[SPHERE_RADIUS * 1.01, 48, 48]} />

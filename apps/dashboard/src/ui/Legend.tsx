@@ -1,4 +1,6 @@
+import type { CSSProperties } from 'react'
 import type { Layers } from '../state/screens'
+import { STATES, type StateKey } from '../theme'
 
 /**
  * How to read the sphere: one small glyph per visual state, drawn like the cells themselves.
@@ -7,35 +9,18 @@ import type { Layers } from '../state/screens'
 
 const HEX = 'M9 1.8 15.2 5.4v7.2L9 16.2 2.8 12.6V5.4Z'
 
-type Glyph = {
-  key: string
-  label: string
-  tone: string
-  dashed?: boolean
-  ring?: boolean
-  hatch?: boolean
-  arc?: boolean
-  /** Shown only while this layer is on. */
-  layer?: keyof Layers
-}
+/** States the sphere shows only while a layer is on. */
+const LAYER_OF: Partial<Record<StateKey, keyof Layers>> = { rollout: 'structure', brood: 'structure', dance: 'dance', trace: 'traces' }
 
-const GLYPHS: Glyph[] = [
-  { key: 'active', label: 'работает', tone: 'glacier' },
-  { key: 'idle', label: 'ждёт работы', tone: 'tide' },
-  { key: 'tremble', label: 'тремор', tone: 'honey' },
-  { key: 'error', label: 'ошибка', tone: 'ember' },
-  { key: 'quarantine', label: 'карантин', tone: 'frost', hatch: true },
-  { key: 'asleep', label: 'спит', tone: 'dusk' },
-  { key: 'rollout', label: 'новая версия', tone: 'glacier', dashed: true, layer: 'structure' },
-  { key: 'brood', label: 'расплод', tone: 'glacier', ring: true, layer: 'structure' },
-  { key: 'dance', label: 'танец', tone: 'honey', arc: true, layer: 'dance' },
-  { key: 'trace', label: 'свежий след', tone: 'frost', layer: 'traces' },
-]
+const ENTRIES = (Object.keys(STATES) as StateKey[]).map((key) => {
+  const state: { label: string; glyph?: { dashed?: boolean; ring?: boolean; hatch?: boolean; arc?: boolean } } = STATES[key]
+  return { key, label: state.label, ...state.glyph, layer: LAYER_OF[key] }
+})
 
 export const Legend = ({ visible, layers }: { visible: boolean; layers: Layers }) => (
   <ul className="legend" data-visible={visible} aria-label="Обозначения на сфере">
-    {GLYPHS.filter((glyph) => !glyph.layer || layers[glyph.layer] > 0.5).map((glyph) => (
-      <li key={glyph.key} className={`legend__item legend__item--${glyph.tone}`}>
+    {ENTRIES.filter((glyph) => !glyph.layer || layers[glyph.layer] > 0.5).map((glyph) => (
+      <li key={glyph.key} className="legend__item" style={{ '--tone': `var(--state-${glyph.key})` } as CSSProperties}>
         <svg viewBox="0 0 18 18" aria-hidden="true">
           {glyph.hatch && (
             <>

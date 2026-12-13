@@ -1,52 +1,73 @@
 /*
   Hive interface.
   The sphere is the one loud thing on screen; everything here stays quiet:
-  text straight on the scene, one framed panel for the selected cell, chamfered corners
-  that echo the cells' geometry. Jura carries the numbers and names, IBM Plex Sans the text.
+  text straight on the scene, one framed panel for the selected cell, a small chamfer on the
+  main panels that echoes the cells' geometry. One family, Onest (variable), set apart by size and
+  weight: 400 text, 500–560 names, 300 large numbers; JetBrains Mono for ids, code and logs.
 */
 
 :root {
-  --abyss: #02070d;
-  --deep: #0a2134;
-  --glacier: #5be7ff;
-  --frost: #e4faff;
-  --tide: #2b6f86;
-  --ember: #ff5b3a;
-  --honey: #ffb547;
-  --dusk: #7d8aff;
-  --ice: #b9e9ff;
-  --slate: #33444f;
+  /* Colours are not defined here: theme.ts sets --abyss, --text, --accent, --state-error… on :root. */
 
-  --text: #d5eef6;
-  --muted: #7d9eac;
-  --faint: #4b6875;
-  --line: rgba(91, 231, 255, 0.14);
+  /* Numbers and names: the same family as the text, set apart by size and weight, not by a second face. */
+  --display: 'Onest Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --body: 'Onest Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'JetBrains Mono Variable', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
-  --display: 'Jura Variable', 'Jura', 'Segoe UI', sans-serif;
-  --body: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  /*
+    Type scale: 11 / 12 / 13 / 15 / 20 / 32 / 56; 13 is the interface text, 11 only for tags and axis ticks.
+    Every step is multiplied by --font-scale, which the person's «Размер шрифта» sets (App.tsx), so the
+    setting grows the whole interface's text, not only the few lines without a size of their own.
+  */
+  --font-scale: 1;
+  --step--2: calc(11px * var(--font-scale));
+  --step--1: calc(12px * var(--font-scale));
+  --step-0: calc(13px * var(--font-scale));
+  --step-1: calc(15px * var(--font-scale));
+  --step-2: calc(20px * var(--font-scale));
+  --step-3: calc(32px * var(--font-scale));
+  --step-4: calc(56px * var(--font-scale));
 
-  /* Type scale: 12 / 14 / 18 / 26 / 44 / 64 */
-  --step--1: 12px;
-  --step-0: 14px;
-  --step-1: 18px;
-  --step-2: 26px;
-  --step-3: 44px;
-  --step-4: 64px;
-
+  /*
+    Motion. Hover and press are fast, panels and tabs base, a cell changing state and data moving slow.
+    Things arrive easing out and leave faster, easing in. Slow ambient motion (breathing, the legend fading)
+    is the scene's; the interface itself never loops except a live indicator.
+  */
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-exit: 160ms;
+  --dur-state: 420ms;
+  --dur-slow: 560ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --chamfer: 14px;
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* A spring that settles without a visible wobble: for things that move to a new place (indicators, knobs, cards). */
+  --ease-spring: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.8%, 1);
+  --chamfer: 8px;
 
   font-family: var(--body);
   font-size: var(--step-0);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--text);
   background: var(--abyss);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'cv11', 'ss01';
+  font-optical-sizing: auto;
 }
 
 * {
   box-sizing: border-box;
+  /* Thin scrollbars in the interface's own colour, everywhere. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--frost);
 }
 
 html,
@@ -69,9 +90,12 @@ button {
   color: inherit;
 }
 
+/* Focus: a crisp ring plus a soft halo, so it reads on the glowing sphere as well as on a flat panel. */
 :focus-visible {
-  outline: 1.5px solid var(--glacier);
-  outline-offset: 3px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px var(--accent-soft);
+  transition: outline-offset var(--dur-fast) var(--ease-out);
 }
 
 /* ---------- Layout ---------- */
@@ -122,7 +146,6 @@ button {
 .numeral--xl {
   font-size: var(--step-4);
   font-weight: 300;
-  text-shadow: 0 0 28px rgba(91, 231, 255, 0.35);
 }
 
 .numeral--lg {
@@ -155,7 +178,7 @@ button {
   margin: 0 0 12px;
   font-family: var(--display);
   font-size: var(--step-0);
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--text);
   display: flex;
@@ -184,14 +207,13 @@ button {
   width: 26px;
   height: 26px;
   color: var(--glacier);
-  filter: drop-shadow(0 0 6px rgba(91, 231, 255, 0.6));
 }
 
 .brand__name {
   font-family: var(--display);
   font-size: var(--step-1);
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  font-weight: 500;
+  letter-spacing: 0.04em;
 }
 
 .signal {
@@ -212,13 +234,13 @@ button {
 
 .signal--live i,
 .signal--mock i {
-  background: var(--glacier);
-  box-shadow: 0 0 0 0 rgba(91, 231, 255, 0.6);
+  background: var(--ok);
+  box-shadow: 0 0 0 0 rgba(111, 198, 216, 0.6);
   animation: signal 2.4s var(--ease-out) infinite;
 }
 
 .signal--live {
-  color: var(--glacier);
+  color: var(--ok);
 }
 
 .signal--reconnecting i,
@@ -233,11 +255,11 @@ button {
 
 @keyframes signal {
   0% {
-    box-shadow: 0 0 0 0 rgba(91, 231, 255, 0.55);
+    box-shadow: 0 0 0 0 rgba(111, 198, 216, 0.55);
   }
   70%,
   100% {
-    box-shadow: 0 0 0 7px rgba(91, 231, 255, 0);
+    box-shadow: 0 0 0 7px rgba(111, 198, 216, 0);
   }
 }
 
@@ -255,8 +277,18 @@ button {
 }
 
 .vitals__of {
+  display: grid;
+  gap: 2px;
   font-size: var(--step-0);
   color: var(--muted);
+}
+
+/* The rest of the hive, so the headline plus this line account for every cell. */
+.vitals__rest {
+  font-size: var(--step--1);
+  color: var(--muted);
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
 }
 
 .vitals__row {
@@ -274,7 +306,7 @@ button {
 }
 
 .sparkline--glacier {
-  color: var(--glacier);
+  color: var(--data);
 }
 
 .sparkline--ember {
@@ -308,16 +340,16 @@ button {
   background: none;
   text-align: left;
   cursor: pointer;
-  transition: opacity 0.25s ease, background-color 0.2s ease;
+  transition: opacity var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
 .group:hover,
 .group[aria-pressed='true'] {
-  background: rgba(91, 231, 255, 0.06);
+  background: var(--accent-soft);
 }
 
 .group[aria-pressed='true'] .group__name {
-  color: var(--glacier);
+  color: var(--accent);
 }
 
 .group[data-dimmed='true'] {
@@ -334,17 +366,17 @@ button {
 .group__bar {
   display: flex;
   height: 3px;
-  background: rgba(91, 231, 255, 0.1);
+  background: var(--wash);
 }
 
 .group__active {
-  background: var(--glacier);
-  transition: width 0.6s var(--ease-out);
+  background: var(--data);
+  transition: width var(--dur-slow) var(--ease-out);
 }
 
 .group__error {
   background: var(--ember);
-  transition: width 0.6s var(--ease-out);
+  transition: width var(--dur-slow) var(--ease-out);
 }
 
 .group__count {
@@ -403,7 +435,7 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
-  transition: color 0.4s ease;
+  transition: color var(--dur-state) var(--ease-out);
 }
 
 .floor__app[data-leads='true'] .floor__name {
@@ -413,7 +445,7 @@ button {
 .floor__dance {
   position: relative;
   height: 4px;
-  background: rgba(91, 231, 255, 0.08);
+  background: var(--wash);
   overflow: hidden;
 }
 
@@ -423,8 +455,8 @@ button {
   transform-origin: left center;
   background: var(--tide);
   transition:
-    transform 0.9s var(--ease-out),
-    background-color 0.4s ease;
+    transform var(--dur-slow) var(--ease-out),
+    background-color var(--dur-state) var(--ease-out);
 }
 
 .floor__app[data-leads='true'] .floor__dance i {
@@ -452,7 +484,7 @@ button {
   flex-wrap: wrap;
   font-size: var(--step--1);
   color: var(--muted);
-  animation: event-in 0.5s var(--ease-out);
+  animation: event-in var(--dur-slow) var(--ease-out);
 }
 
 .floor__last b {
@@ -476,7 +508,7 @@ button {
 }
 
 .feed li {
-  animation: event-in 0.5s var(--ease-out);
+  animation: event-in var(--dur-slow) var(--ease-out);
 }
 
 @keyframes event-in {
@@ -510,7 +542,7 @@ button {
 }
 
 .event:hover {
-  background: rgba(91, 231, 255, 0.06);
+  background: var(--wash);
   color: var(--text);
 }
 
@@ -536,7 +568,7 @@ button {
 }
 
 .event--glacier i {
-  background: var(--glacier);
+  background: var(--ok);
 }
 
 .event--frost i {
@@ -576,7 +608,7 @@ div.event:hover {
   display: block;
   margin-top: 2px;
   color: var(--faint);
-  font-size: 0.92em;
+  font-size: var(--step--1);
   line-height: 1.4;
 }
 
@@ -591,8 +623,8 @@ div.event:hover {
   border: 0;
   background: none;
   font-family: var(--body);
-  font-size: 0.75rem;
-  color: var(--glacier);
+  font-size: var(--step--2);
+  color: var(--accent);
   opacity: 0.75;
   cursor: pointer;
 }
@@ -624,12 +656,11 @@ div.event:hover {
 
 .status--active i,
 .status-dot--active {
-  background: var(--glacier);
-  box-shadow: 0 0 8px var(--glacier);
+  background: var(--ok);
 }
 
 .status--active {
-  color: var(--glacier);
+  color: var(--ok);
 }
 
 .status--idle i,
@@ -649,6 +680,10 @@ div.event:hover {
 
 .status--error {
   color: var(--ember);
+}
+
+.status-dot--queen {
+  background: var(--honey);
 }
 
 .status--offline i,
@@ -695,7 +730,7 @@ div.event:hover {
 .frame {
   --cut: var(--chamfer);
   padding: 1px;
-  background: linear-gradient(155deg, rgba(91, 231, 255, 0.55), rgba(91, 231, 255, 0.08) 45%, rgba(91, 231, 255, 0.28));
+  background: linear-gradient(155deg, rgba(200, 232, 242, 0.26), rgba(200, 232, 242, 0.06) 45%, rgba(200, 232, 242, 0.14));
   clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
 }
 
@@ -716,12 +751,12 @@ div.event:hover {
   background: none;
   color: var(--muted);
   cursor: pointer;
-  transition: color 0.2s ease, background-color 0.2s ease;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
 .close:hover {
   color: var(--frost);
-  background: rgba(91, 231, 255, 0.08);
+  background: var(--wash);
 }
 
 .close svg {
@@ -853,8 +888,8 @@ div.event:hover {
 .ladder i {
   width: 12px;
   height: 4px;
-  background: rgba(91, 231, 255, 0.14);
-  transition: background-color 0.4s ease;
+  background: var(--wash-strong);
+  transition: background-color var(--dur-state) var(--ease-out);
 }
 
 .meter i[data-on='true'] {
@@ -872,7 +907,7 @@ div.event:hover {
 }
 
 .ladder i[data-on='true'] {
-  background: var(--glacier);
+  background: var(--data);
 }
 
 /* ---------- Groups: tiers ---------- */
@@ -920,12 +955,12 @@ div.event:hover {
   width: 300px;
   pointer-events: auto;
   opacity: 0;
-  transform: translateX(28px);
+  transform: translateX(12px);
   visibility: hidden;
   transition:
-    opacity 0.35s ease,
-    transform 0.55s var(--ease-out),
-    visibility 0s linear 0.55s;
+    opacity var(--dur-exit) var(--ease-in),
+    transform var(--dur-exit) var(--ease-in),
+    visibility 0s linear var(--dur-exit);
 }
 
 .plan-panel[data-open='true'] {
@@ -933,8 +968,8 @@ div.event:hover {
   transform: none;
   visibility: visible;
   transition:
-    opacity 0.35s ease,
-    transform 0.55s var(--ease-out),
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out),
     visibility 0s;
 }
 
@@ -955,7 +990,7 @@ div.event:hover {
 }
 
 .plan-status--approved {
-  color: var(--glacier);
+  color: var(--ok);
 }
 
 .plan-status--rejected {
@@ -966,7 +1001,7 @@ div.event:hover {
   margin: 12px 0 6px;
   font-family: var(--display);
   font-size: var(--step-1);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.25;
   color: var(--frost);
 }
@@ -992,7 +1027,7 @@ div.event:hover {
   gap: 10px;
   font-size: var(--step--1);
   color: var(--muted);
-  transition: color 0.3s ease;
+  transition: color var(--dur-state) var(--ease-out);
 }
 
 .check--running,
@@ -1005,7 +1040,7 @@ div.event:hover {
 }
 
 .check--passed .check__state {
-  color: var(--glacier);
+  color: var(--ok);
 }
 
 .check--running .check__state {
@@ -1028,8 +1063,7 @@ div.event:hover {
 }
 
 .check-icon--passed {
-  color: var(--glacier);
-  filter: drop-shadow(0 0 4px rgba(91, 231, 255, 0.6));
+  color: var(--ok);
 }
 
 .check-icon--failed {
@@ -1055,8 +1089,8 @@ div.event:hover {
 
 .quorum__bar i {
   height: 3px;
-  background: rgba(91, 231, 255, 0.12);
-  transition: background-color 0.4s ease;
+  background: var(--wash-strong);
+  transition: background-color var(--dur-state) var(--ease-out);
 }
 
 .quorum__bar i[data-state='running'] {
@@ -1064,8 +1098,7 @@ div.event:hover {
 }
 
 .quorum__bar i[data-state='passed'] {
-  background: var(--glacier);
-  box-shadow: 0 0 6px var(--glacier);
+  background: var(--ok);
 }
 
 .quorum__bar i[data-state='failed'] {
@@ -1102,7 +1135,7 @@ div.event:hover {
   position: relative;
   display: block;
   height: 4px;
-  background: rgba(91, 231, 255, 0.1);
+  background: var(--wash);
 }
 
 .threshold__queue {
@@ -1110,12 +1143,11 @@ div.event:hover {
   inset: 0;
   background: var(--tide);
   transform-origin: left;
-  transition: transform 0.5s var(--ease-out), background-color 0.3s ease;
+  transition: transform var(--dur-slow) var(--ease-out), background-color var(--dur-state) var(--ease-out);
 }
 
 .threshold__queue[data-over='true'] {
-  background: var(--glacier);
-  box-shadow: 0 0 6px var(--glacier);
+  background: var(--data);
 }
 
 .threshold__tick {
@@ -1128,6 +1160,74 @@ div.event:hover {
 
 .facts__honey {
   color: var(--honey) !important;
+}
+
+/* ---------- Empty places: a small outline hexagon and one sentence ---------- */
+
+.empty {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.empty__mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 0.22em;
+  color: var(--faint);
+}
+
+/* ---------- Loading: the shape of what is coming, breathing slowly ---------- */
+
+.skeleton {
+  display: grid;
+  gap: 8px;
+}
+
+.skeleton__line {
+  display: block;
+  height: 10px;
+  background: var(--wash-strong);
+  animation: skeleton 1.8s ease-in-out infinite;
+}
+
+.skeleton__line--thin {
+  height: 8px;
+  opacity: 0.7;
+}
+
+.skeleton--vitals .skeleton__line:first-child {
+  height: 52px;
+  margin-bottom: 6px;
+}
+
+.skeleton--items {
+  gap: 14px;
+}
+
+.skeleton__item {
+  display: grid;
+  grid-template-columns: 8px 1fr;
+  column-gap: 10px;
+  row-gap: 6px;
+  align-items: center;
+}
+
+.skeleton__item i {
+  grid-row: span 2;
+  align-self: start;
+  width: 8px;
+  height: 8px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--wash-strong);
+}
+
+@keyframes skeleton {
+  50% {
+    opacity: 0.45;
+  }
 }
 
 /* ---------- Pointer label & hint ---------- */
@@ -1145,7 +1245,7 @@ div.event:hover {
   background: rgba(3, 13, 22, 0.88);
   border: 1px solid var(--line);
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity var(--dur-fast) var(--ease-out);
   will-change: transform;
 }
 
@@ -1155,7 +1255,7 @@ div.event:hover {
 
 .hover-card b {
   font-family: var(--display);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .hover-card span:last-child {
@@ -1204,27 +1304,13 @@ div.event:hover {
 .legend__item svg {
   width: 15px;
   height: 15px;
+  color: var(--tone);
 }
 
-.legend__item--glacier svg {
-  color: var(--glacier);
-}
 
-.legend__item--honey svg {
-  color: var(--honey);
-}
 
-.legend__item--ember svg {
-  color: var(--ember);
-}
 
-.legend__item--frost svg {
-  color: var(--frost);
-}
 
-.legend__item--dusk svg {
-  color: var(--dusk);
-}
 
 .hint {
   margin: 0;
@@ -1254,21 +1340,21 @@ div.event:hover {
   grid-template-rows: 0fr;
   margin-bottom: 0;
   transition:
-    opacity 0.35s ease,
-    transform 0.55s var(--ease-out),
-    grid-template-rows 0.55s var(--ease-out),
-    margin-bottom 0.55s var(--ease-out),
-    visibility 0s linear 0.55s;
+    opacity var(--dur-exit) var(--ease-in),
+    transform var(--dur-exit) var(--ease-in),
+    grid-template-rows var(--dur-base) var(--ease-in),
+    margin-bottom var(--dur-base) var(--ease-in),
+    visibility 0s linear var(--dur-base);
 }
 
 .plan-panel[data-open='true'] {
   grid-template-rows: 1fr;
   margin-bottom: 24px;
   transition:
-    opacity 0.35s ease,
-    transform 0.55s var(--ease-out),
-    grid-template-rows 0.55s var(--ease-out),
-    margin-bottom 0.55s var(--ease-out),
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out),
+    grid-template-rows var(--dur-base) var(--ease-out),
+    margin-bottom var(--dur-base) var(--ease-out),
     visibility 0s;
 }
 
@@ -1361,6 +1447,17 @@ div.event:hover {
 
 }
 
+/* New text arrives as a whole block, never letter by letter: a short fade, replayed when the key changes. */
+.arrive {
+  animation: arrive var(--dur-base) var(--ease-out);
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1377,14 +1474,14 @@ div.event:hover {
   gap: 2px;
   white-space: nowrap;
   text-align: center;
-  transition: opacity 0.3s ease;
+  transition: opacity var(--dur-base) var(--ease-out);
 }
 
 .swarm-label b {
   font-family: var(--display);
   font-size: var(--step-0);
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-weight: 500;
+  letter-spacing: 0.02em;
   color: var(--honey);
   text-shadow: 0 0 18px rgba(255, 181, 71, 0.45);
 }
@@ -1397,7 +1494,6 @@ div.event:hover {
 
 .swarm-label[data-stage='settled'] b {
   color: var(--frost);
-  text-shadow: 0 0 18px rgba(91, 231, 255, 0.35);
 }
 
 /* Competing plan (4): stays visible, struck through once the stop signal silences it. */
@@ -1413,7 +1509,7 @@ div.event:hover {
   margin: 0;
   font-size: var(--step--1);
   color: var(--text);
-  transition: color 0.4s ease;
+  transition: color var(--dur-state) var(--ease-out);
 }
 
 .rival__state {
@@ -1429,23 +1525,23 @@ div.event:hover {
 
 /* Group labels on the projector plate: click to pin, hover to preview, like the list on the left. */
 .district-label {
-  padding: 2px 6px;
-  border: 0;
-  background: none;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  /* Over the bright plate the bare text disappeared; a dark backing keeps it readable. */
+  background: rgba(3, 13, 22, 0.72);
   font-family: var(--display);
-  font-size: 11px;
+  font-size: var(--step--1);
   font-weight: 500;
-  letter-spacing: 0.06em;
-  color: var(--muted);
+  letter-spacing: 0.02em;
+  color: rgba(228, 250, 255, 0.8);
   white-space: nowrap;
   cursor: pointer;
-  transition: color 0.25s ease, text-shadow 0.25s ease;
+  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .district-label:hover,
 .district-label[data-focused='true'] {
-  color: var(--frost);
-  text-shadow: 0 0 12px rgba(91, 231, 255, 0.7);
+  color: var(--accent);
 }
 
 .district-label[data-asleep='true'] {
@@ -1453,7 +1549,7 @@ div.event:hover {
 }
 
 .district-label:focus-visible {
-  outline: 1px solid var(--glacier);
+  outline: 1px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -1471,8 +1567,8 @@ div.event:hover {
   border-left: 1px solid rgba(91, 231, 255, 0.5);
   transform: translateY(-50%);
   font-family: var(--display);
-  font-size: 11px;
-  letter-spacing: 0.05em;
+  font-size: var(--step--2);
+  letter-spacing: 0.02em;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -1514,7 +1610,6 @@ div.event:hover {
   fill: none;
   stroke: var(--tone);
   stroke-width: 2.2;
-  filter: drop-shadow(0 0 5px var(--tone));
   animation:
     lock-in 0.5s var(--ease-out) both,
     lock-breathe 2.4s ease-in-out 0.5s infinite;
@@ -1561,24 +1656,27 @@ div.event:hover {
   position: absolute;
   left: 90px;
   bottom: 88px;
-  display: grid;
-  gap: 1px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
   white-space: nowrap;
-  font-family: var(--display);
+  font-size: var(--step--1);
+  /* The hover tip's plate: over lit cells the name and load would otherwise sink into the comb. */
+  background: rgba(3, 13, 22, 0.88);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--tone);
   animation: lock-tag 0.5s steps(4, end) 0.6s both;
 }
 
 .lock__tag b {
-  font-size: var(--step-0);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--frost);
-  text-shadow: 0 0 14px var(--tone);
+  font-family: var(--display);
+  font-weight: 500;
+  color: var(--text);
 }
 
-.lock__tag span {
-  font-size: 11px;
-  color: var(--tone);
+.lock__tag span:last-child {
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1613,7 +1711,7 @@ div.event:hover {
 
 /* The first time, instruments switch on one by one; after that a screen change is a quick fade. */
 .screen-pane > * {
-  animation: screen-in 0.45s var(--ease-out) backwards;
+  animation: screen-in var(--dur-base) var(--ease-out) backwards;
 }
 
 .screen-pane > :nth-child(2) { animation-delay: 0.06s; }
@@ -1661,60 +1759,26 @@ div.event:hover {
   }
 }
 
-/* ---------- Panels are holograms: faint scanlines, and a flicker as they switch on ---------- */
+/* ---------- hive.alarm (8): one sharp pulse of ember along the edge of the screen, then quiet ---------- */
 
-.frame__inner {
-  background-image: repeating-linear-gradient(180deg, rgba(91, 231, 255, 0.028) 0 1px, transparent 1px 3px);
+.hud::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 91, 58, 0), inset 0 0 120px rgba(255, 91, 58, 0);
 }
 
-.plan-panel[data-open='true'] > .frame,
-.inspector[data-open='true'] > .frame {
-  animation: holo-on 0.5s steps(1, end);
+.hud[data-alarm='true']::after {
+  animation: alarm-edge 0.7s var(--ease-in) both;
 }
 
-@keyframes holo-on {
+@keyframes alarm-edge {
   0% {
-    opacity: 0.15;
+    box-shadow: inset 0 0 0 2px rgba(255, 91, 58, 0.75), inset 0 0 120px rgba(255, 91, 58, 0.22);
   }
-  18% {
-    opacity: 0.85;
-  }
-  30% {
-    opacity: 0.3;
-  }
-  46% {
-    opacity: 1;
-  }
-}
-
-/* ---------- hive.alarm (8): the instruments break up for a moment ---------- */
-
-.hud[data-alarm='true'] .hud__column,
-.hud[data-alarm='true'] .hud__right {
-  animation: hud-glitch 0.9s steps(1, end);
-}
-
-@keyframes hud-glitch {
-  0% {
-    transform: translateX(-4px);
-    filter: drop-shadow(3px 0 0 rgba(255, 91, 58, 0.7));
-  }
-  12% {
-    transform: translateX(3px);
-    filter: drop-shadow(-3px 0 0 rgba(255, 91, 58, 0.6));
-  }
-  24% {
-    transform: translateX(-2px);
-    filter: drop-shadow(2px 0 0 rgba(91, 231, 255, 0.5));
-  }
-  36% {
-    transform: translateX(1px);
-    filter: drop-shadow(-1px 0 0 rgba(255, 91, 58, 0.4));
-  }
-  50%,
   100% {
-    transform: none;
-    filter: none;
+    box-shadow: inset 0 0 0 1px rgba(255, 91, 58, 0), inset 0 0 120px rgba(255, 91, 58, 0);
   }
 }
 
@@ -1754,8 +1818,7 @@ div.event:hover {
   top: 28px;
   width: 100%;
   height: 1px;
-  background: var(--glacier);
-  box-shadow: 0 0 8px var(--glacier);
+  background: var(--data);
   transform: scaleX(var(--progress));
   transform-origin: left center;
   opacity: 0.6;
@@ -1768,7 +1831,7 @@ div.event:hover {
   left: calc(var(--progress) * 100%);
   width: 1px;
   background: var(--frost);
-  box-shadow: 0 0 10px var(--glacier);
+  box-shadow: 0 0 0 3px var(--abyss);
 }
 
 /* One chapter: a small cell on the track, the mechanism numbers above it. */
@@ -1782,13 +1845,13 @@ div.event:hover {
   background: none;
   transform: translateX(-50%);
   font-family: var(--display);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--step--2);
+  font-weight: 500;
   line-height: 1;
   color: var(--muted);
   white-space: nowrap;
   cursor: pointer;
-  transition: color 0.2s ease;
+  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .timeline__chapter::before {
@@ -1801,7 +1864,7 @@ div.event:hover {
   transform: translate(-50%, -50%);
   clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
   background: var(--faint);
-  transition: background-color 0.2s ease, transform 0.2s var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 
 .timeline__chapter span {
@@ -1824,8 +1887,7 @@ div.event:hover {
 }
 
 .timeline__chapter[data-current='true']::before {
-  background: var(--glacier);
-  box-shadow: 0 0 8px var(--glacier);
+  background: var(--accent);
 }
 
 .timeline__chapter:disabled {
@@ -1833,7 +1895,7 @@ div.event:hover {
 }
 
 .timeline__chapter:focus-visible {
-  outline: 1px solid var(--glacier);
+  outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
 
@@ -1879,12 +1941,12 @@ div.event:hover {
   flex-direction: column;
   pointer-events: none;
   opacity: 0;
-  transform: translateX(28px);
+  transform: translateX(12px);
   visibility: hidden;
   transition:
-    opacity 0.35s ease,
-    transform 0.55s var(--ease-out),
-    visibility 0s linear 0.55s;
+    opacity var(--dur-exit) var(--ease-in),
+    transform var(--dur-exit) var(--ease-in),
+    visibility 0s linear var(--dur-exit);
 }
 
 .inspector[data-open='true'] {
@@ -1892,8 +1954,8 @@ div.event:hover {
   transform: none;
   visibility: visible;
   transition:
-    opacity 0.35s ease,
-    transform 0.55s var(--ease-out),
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out),
     visibility 0s;
 }
 
@@ -1918,8 +1980,8 @@ div.event:hover {
 /* The breakdown takes the right side; the plan, dance floor and journal come back when it closes. */
 .hud__right {
   transition:
-    opacity 0.4s ease,
-    transform 0.55s var(--ease-out),
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out),
     visibility 0s;
 }
 
@@ -1928,9 +1990,9 @@ div.event:hover {
   transform: translateX(16px);
   visibility: hidden;
   transition:
-    opacity 0.25s ease,
-    transform 0.4s var(--ease-out),
-    visibility 0s linear 0.4s;
+    opacity var(--dur-exit) var(--ease-in),
+    transform var(--dur-exit) var(--ease-in),
+    visibility 0s linear var(--dur-exit);
 }
 
 /* Over the panel the comb's own readout names the cell; the pointer label would only repeat it. */
@@ -1974,15 +2036,15 @@ div.event:hover {
   background: none;
   font-family: var(--display);
   font-size: var(--step--1);
-  font-weight: 600;
-  color: var(--glacier);
+  font-weight: 500;
+  color: var(--accent);
   cursor: pointer;
-  transition: color 0.2s ease, background-color 0.2s ease;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
 .crumb:hover {
   color: var(--frost);
-  background: rgba(91, 231, 255, 0.08);
+  background: var(--wash);
 }
 
 .crumb svg,
@@ -2013,12 +2075,12 @@ div.event:hover {
   background: none;
   color: var(--muted);
   cursor: pointer;
-  transition: color 0.2s ease, background-color 0.2s ease;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
 .stepper button:hover {
   color: var(--frost);
-  background: rgba(91, 231, 255, 0.08);
+  background: var(--wash);
 }
 
 .inspector__name {
@@ -2042,13 +2104,11 @@ div.event:hover {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(91, 231, 255, 0.22) transparent;
   mask-image: linear-gradient(180deg, transparent, #000 8px, #000 calc(100% - 20px), transparent);
 }
 
 .inspector__body {
-  animation: inspector-swap 0.4s var(--ease-out);
+  animation: inspector-swap var(--dur-base) var(--ease-out);
 }
 
 @keyframes inspector-swap {
@@ -2067,6 +2127,20 @@ div.event:hover {
 .inspector__section .section-title {
   font-size: var(--step--1);
   align-items: center;
+}
+
+/* Why the cell does what it does: the threshold reaction in words. */
+.inspector__reason {
+  margin: 12px 0 0;
+  max-width: 44ch;
+  font-size: var(--step--1);
+  line-height: 1.5;
+  color: var(--frost);
+}
+
+.inspector__reason--quiet {
+  margin-top: 6px;
+  color: var(--muted);
 }
 
 .inspector__empty {
@@ -2123,7 +2197,7 @@ div.event:hover {
 .trend {
   position: relative;
   height: 64px;
-  color: var(--glacier);
+  color: var(--data);
 }
 
 .trend--ember {
@@ -2192,7 +2266,7 @@ div.event:hover {
 .trend-legend li::before {
   content: '';
   width: 16px;
-  border-top: 1.5px solid var(--glacier);
+  border-top: 1.5px solid var(--data);
 }
 
 .trend-legend .trend-legend__group::before {
@@ -2207,7 +2281,7 @@ div.event:hover {
 }
 
 .moment--active {
-  background: var(--glacier);
+  background: var(--data);
 }
 
 .moment--tremble {
@@ -2239,7 +2313,7 @@ div.event:hover {
 
 .state-bar__track .moment {
   min-width: 3px;
-  transition: flex-grow 0.6s var(--ease-out);
+  transition: flex-grow var(--dur-slow) var(--ease-out);
 }
 
 .state-bar__legend {
@@ -2267,7 +2341,7 @@ div.event:hover {
 
 .state-bar__legend b {
   font-family: var(--display);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
 }
 
@@ -2285,12 +2359,12 @@ div.event:hover {
   border: 0;
   background: none;
   font-family: var(--body);
-  font-size: 11px;
+  font-size: var(--step--2);
   font-weight: 400;
   letter-spacing: 0;
   color: var(--muted);
   cursor: pointer;
-  transition: color 0.2s ease, background-color 0.2s ease;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
 .order-switch button:hover {
@@ -2298,7 +2372,7 @@ div.event:hover {
 }
 
 .order-switch button[aria-pressed='true'] {
-  background: rgba(91, 231, 255, 0.12);
+  background: var(--accent-soft);
   color: var(--frost);
 }
 
@@ -2320,14 +2394,14 @@ div.event:hover {
   stroke-width: 1;
   cursor: pointer;
   transition:
-    fill-opacity 0.4s ease,
-    stroke 0.2s ease;
+    fill-opacity var(--dur-state) var(--ease-out),
+    stroke var(--dur-fast) var(--ease-out);
 }
 
 .comb__cell--active {
-  fill: var(--glacier);
+  fill: var(--state-active);
   fill-opacity: calc(0.2 + var(--load) * 0.72);
-  stroke: var(--glacier);
+  stroke: var(--state-active);
   stroke-opacity: 0.75;
 }
 
@@ -2401,7 +2475,7 @@ div.event:hover {
 
 .comb__readout b {
   font-family: var(--display);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--frost);
 }
 
@@ -2416,7 +2490,7 @@ div.event:hover {
   justify-content: space-between;
   gap: 8px;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: var(--step--2);
   color: var(--faint);
 }
 
@@ -2441,8 +2515,8 @@ div.event:hover {
   left: 0;
   top: 4px;
   bottom: 0;
-  background: linear-gradient(90deg, rgba(91, 231, 255, 0.02), rgba(91, 231, 255, 0.13));
-  transition: width 0.6s var(--ease-out);
+  background: linear-gradient(90deg, rgba(200, 232, 242, 0.02), rgba(200, 232, 242, 0.1));
+  transition: width var(--dur-slow) var(--ease-out);
 }
 
 .thresholds__tick {
@@ -2455,8 +2529,7 @@ div.event:hover {
 
 .thresholds__tick[data-working='true'] {
   height: 22px;
-  background: var(--glacier);
-  box-shadow: 0 0 5px rgba(91, 231, 255, 0.7);
+  background: var(--data);
 }
 
 .thresholds__queue {
@@ -2465,7 +2538,7 @@ div.event:hover {
   bottom: -4px;
   width: 1px;
   background: var(--frost);
-  transition: left 0.6s var(--ease-out);
+  transition: left var(--dur-slow) var(--ease-out);
 }
 
 .thresholds__queue span {
@@ -2475,8 +2548,8 @@ div.event:hover {
   transform: translate(-50%, -3px);
   white-space: nowrap;
   font-family: var(--display);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--step--2);
+  font-weight: 500;
   color: var(--frost);
 }
 
@@ -2502,7 +2575,7 @@ div.event:hover {
   margin: -2.5px 0 0 -2.5px;
   border-radius: 50%;
   background: var(--tide);
-  transition: left 0.6s var(--ease-out);
+  transition: left var(--dur-slow) var(--ease-out);
 }
 
 .neighbours__average {
@@ -2510,7 +2583,7 @@ div.event:hover {
   top: 2px;
   bottom: 2px;
   border-left: 1px dashed var(--muted);
-  transition: left 0.6s var(--ease-out);
+  transition: left var(--dur-slow) var(--ease-out);
 }
 
 .neighbours__self {
@@ -2521,14 +2594,14 @@ div.event:hover {
   margin: -7px 0 0 -6px;
   background: var(--frost);
   clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
-  transition: left 0.6s var(--ease-out);
+  transition: left var(--dur-slow) var(--ease-out);
 }
 
 .track__bar {
   display: flex;
   justify-content: flex-end;
   height: 10px;
-  background: rgba(91, 231, 255, 0.04);
+  background: var(--wash);
 }
 
 .track__bar .moment {
@@ -2577,9 +2650,9 @@ div.event:hover {
 .shares__bar span {
   display: block;
   height: 100%;
-  background: var(--glacier);
+  background: var(--data);
   transform-origin: left center;
-  transition: transform 0.6s var(--ease-out);
+  transition: transform var(--dur-slow) var(--ease-out);
 }
 
 @media (max-width: 680px) {
@@ -2638,11 +2711,11 @@ div.event:hover {
   background: none;
   font-family: var(--display);
   font-size: var(--step-0);
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--muted);
   cursor: pointer;
-  transition: color 0.2s ease, background-color 0.2s ease;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 
 .screens__tabs button:hover {
@@ -2650,9 +2723,9 @@ div.event:hover {
 }
 
 .screens__tabs button[aria-current='page'] {
-  color: var(--abyss);
-  background: var(--glacier);
-  box-shadow: 0 0 14px rgba(91, 231, 255, 0.35);
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .screens__question {
@@ -2663,7 +2736,7 @@ div.event:hover {
 }
 
 .timeline {
-  animation: screen-in 0.45s var(--ease-out) 0.1s backwards;
+  animation: screen-in var(--dur-base) var(--ease-out) 0.1s backwards;
 }
 
 /* The left column: the brand stays, the screen's own content below it changes. */
@@ -2700,7 +2773,7 @@ div.event:hover {
   font-size: var(--step--1);
   font-weight: 400;
   letter-spacing: 0;
-  color: var(--glacier);
+  color: var(--accent);
   cursor: pointer;
 }
 
@@ -2743,11 +2816,11 @@ div.event:hover {
   background: none;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.2s ease;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
 .attention__item:hover {
-  background: rgba(91, 231, 255, 0.06);
+  background: var(--wash);
 }
 
 .attention__item i {
@@ -2789,7 +2862,7 @@ div.event:hover {
   width: 12px;
   height: 12px;
   color: var(--faint);
-  transition: color 0.2s ease, transform 0.2s var(--ease-out);
+  transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 
 .attention__item:hover .attention__go {
@@ -2831,16 +2904,16 @@ div.event:hover {
   background: none;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.2s ease;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
 .mechanism:hover {
-  background: rgba(91, 231, 255, 0.06);
+  background: var(--wash);
 }
 
 .mechanism[aria-current='true'] {
-  background: rgba(91, 231, 255, 0.1);
-  box-shadow: inset 2px 0 0 var(--glacier);
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .mechanism__number {
@@ -2848,7 +2921,7 @@ div.event:hover {
   align-self: center;
   font-family: var(--display);
   font-size: var(--step--1);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--faint);
 }
 
@@ -2858,18 +2931,18 @@ div.event:hover {
 }
 
 .mechanism[aria-current='true'] .mechanism__number {
-  color: var(--glacier);
+  color: var(--accent);
 }
 
 .mechanism__title {
   font-family: var(--display);
   font-size: var(--step--1);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
 }
 
 .mechanism__status {
-  font-size: 11px;
+  font-size: var(--step--2);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2897,10 +2970,8 @@ div.event:hover {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(91, 231, 255, 0.22) transparent;
   background-color: rgba(3, 12, 20, 0.95);
-  animation: inspector-swap 0.4s var(--ease-out);
+  animation: inspector-swap var(--dur-base) var(--ease-out);
 }
 
 .mechanism-detail__head {
@@ -2921,23 +2992,23 @@ div.event:hover {
   width: 32px;
   height: 32px;
   border: 0;
-  background: rgba(91, 231, 255, 0.06);
+  background: var(--wash);
   box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--glacier);
+  color: var(--accent);
   font-family: var(--display);
-  font-size: 20px;
+  font-size: var(--step-1);
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.2s, color 0.2s;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .mechanism-detail__step button:hover {
-  background: rgba(91, 231, 255, 0.16);
+  background: var(--wash-strong);
   color: var(--frost);
 }
 
 .mechanism-detail__step button:focus-visible {
-  outline: 1px solid var(--glacier);
+  outline: 1px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -2955,7 +3026,7 @@ div.event:hover {
 
 .mechanism-detail__title span {
   font-size: var(--step-1);
-  color: var(--glacier);
+  color: var(--muted);
 }
 
 .mechanism-detail__facts {
@@ -2968,7 +3039,7 @@ div.event:hover {
   margin-bottom: 4px;
   font-family: var(--display);
   font-size: var(--step--1);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted);
 }
 
@@ -2982,12 +3053,12 @@ div.event:hover {
 /* What to look for on the sphere is the line that ties the panel to the picture. */
 .mechanism-detail__sphere {
   padding: 10px 12px;
-  background: rgba(91, 231, 255, 0.07);
-  box-shadow: inset 2px 0 0 var(--glacier);
+  background: var(--wash);
+  box-shadow: inset 2px 0 0 var(--line-strong);
 }
 
 .mechanism-detail__sphere dt {
-  color: var(--glacier);
+  color: var(--text);
 }
 
 .last-decision {
@@ -3067,16 +3138,16 @@ div.event:hover {
 .cell-links button {
   padding: 4px 8px;
   border: 0;
-  background: rgba(91, 231, 255, 0.08);
+  background: var(--wash);
   font-family: var(--display);
   font-size: var(--step--1);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--frost);
   cursor: pointer;
 }
 
 .cell-links button:hover {
-  background: rgba(91, 231, 255, 0.18);
+  background: var(--wash-strong);
 }
 
 .cell-links__more {
@@ -3102,7 +3173,7 @@ div.event:hover {
 
 .breakers__name {
   font-family: var(--display);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
 }
 
@@ -3134,7 +3205,7 @@ div.event:hover {
 
 .ladder-steps li[data-on='true'] {
   color: var(--abyss);
-  background: var(--glacier);
+  background: var(--data);
   font-weight: 500;
 }
 
@@ -3162,7 +3233,7 @@ div.event:hover {
   height: 100%;
   background: var(--honey);
   transform-origin: left center;
-  transition: transform 0.6s var(--ease-out);
+  transition: transform var(--dur-slow) var(--ease-out);
 }
 
 .play {
@@ -3170,14 +3241,14 @@ div.event:hover {
   width: 100%;
   padding: 10px 12px;
   border: 0;
-  background: rgba(91, 231, 255, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(91, 231, 255, 0.35);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
   font-family: var(--display);
   font-size: var(--step--1);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--frost);
   cursor: pointer;
-  transition: background-color 0.2s ease;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
 .play:hover {
@@ -3223,7 +3294,7 @@ div.event:hover {
 
 .journal__chain code {
   font-family: var(--display);
-  color: var(--glacier);
+  color: var(--muted);
 }
 
 .journal__filters {
@@ -3237,10 +3308,10 @@ div.event:hover {
 .journal__group select {
   padding: 4px 8px;
   border: 0;
-  background: rgba(91, 231, 255, 0.06);
+  background: var(--wash);
   box-shadow: inset 0 0 0 1px var(--line);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--step--2);
   color: var(--text);
   cursor: pointer;
 }
@@ -3255,9 +3326,164 @@ div.event:hover {
   margin: 0 -22px;
   padding: 4px 22px 22px;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(91, 231, 255, 0.22) transparent;
   mask-image: linear-gradient(180deg, transparent, #000 8px, #000 calc(100% - 20px), transparent);
+}
+
+.journal__views {
+  align-self: flex-start;
+  margin-bottom: 14px;
+}
+
+/* Storage evolution (ADR-0009): one row per change, opened for its forecast, reasoning and checks. */
+.storage__lead {
+  margin: 0 0 10px;
+  max-width: 52ch;
+  font-size: var(--step--1);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.storage {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.storage-change {
+  --tone: var(--accent);
+  border-top: 1px solid var(--line);
+}
+
+.storage-change[data-status='waiting'] {
+  --tone: var(--honey);
+}
+
+.storage-change[data-status='applied'] {
+  --tone: var(--ok);
+}
+
+.storage-change[data-status='rolled-back'] {
+  --tone: var(--muted);
+}
+
+.storage-change[data-status='rejected'] {
+  --tone: var(--ember);
+}
+
+.storage-change summary {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  grid-template-areas:
+    'risk title status'
+    'risk meta meta';
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 11px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.storage-change summary::-webkit-details-marker {
+  display: none;
+}
+
+.storage-change summary:hover .storage-change__title {
+  color: var(--frost);
+}
+
+.storage-change summary:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.storage-change__risk {
+  grid-area: risk;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  font-family: var(--display);
+  font-size: var(--step--2);
+  font-weight: 500;
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.storage-change[data-status='waiting'] .storage-change__risk {
+  box-shadow: inset 0 0 0 1px var(--honey);
+}
+
+.storage-change__title {
+  grid-area: title;
+  font-size: var(--step-0);
+  color: var(--text);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.storage-change__status {
+  grid-area: status;
+  font-size: var(--step--1);
+  color: var(--tone);
+  white-space: nowrap;
+}
+
+.storage-change__meta {
+  grid-area: meta;
+  font-size: var(--step--2);
+  color: var(--faint);
+}
+
+.storage-change details > :not(summary) {
+  margin-left: 32px;
+}
+
+.storage-change__forecast {
+  margin: 0 0 6px;
+  display: grid;
+  gap: 4px;
+}
+
+.storage-change__forecast div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--step--1);
+}
+
+.storage-change__forecast dt {
+  color: var(--muted);
+}
+
+.storage-change__forecast dd {
+  margin: 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-change__measured {
+  margin-left: 10px;
+  color: var(--ok);
+}
+
+.storage-change__source {
+  margin: 0 0 10px;
+  font-size: var(--step--2);
+  color: var(--faint);
+}
+
+.storage-change__explanation {
+  margin: 0;
+  max-width: 60ch;
+  font-size: var(--step--1);
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.storage-change__checks {
+  margin: 12px 0 16px;
 }
 
 .journal-summary dl {
@@ -3294,11 +3520,32 @@ div.event:hover {
   color: var(--faint);
 }
 
-.legend__item--tide svg {
-  color: var(--tide);
-}
 
 /* ---------- Screens on small displays ---------- */
+
+/* On a phone the text sits on top of the hive: the scrim runs down from the top instead of in from the left,
+   and the facts get a dark halo, so the brightest cells behind them do not swallow the words. */
+@media (max-width: 680px) {
+  .hud::before {
+    inset: 0 0 auto 0;
+    width: auto;
+    height: 380px;
+    background: linear-gradient(180deg, rgba(3, 8, 13, 0.92), rgba(3, 8, 13, 0.72) 70%, transparent);
+  }
+
+  .now dt,
+  .now__value {
+    text-shadow: 0 0 4px var(--abyss), 0 0 10px var(--abyss);
+  }
+}
+
+/* The narrowest phones: four tab names fit only a step smaller. */
+@media (max-width: 400px) {
+  .screens__tabs button {
+    font-size: var(--step--1);
+    letter-spacing: 0;
+  }
+}
 
 @media (max-width: 1199px) {
   .screens__question {
@@ -3327,11 +3574,17 @@ div.event:hover {
 
   .screens__tabs {
     width: 100%;
-    justify-content: space-between;
+  }
+
+  /* Equal shares: no tab hugs an edge or runs into the chamfered corner. */
+  .screens__tabs li {
+    flex: 1;
+    min-width: 0;
   }
 
   .screens__tabs button {
-    padding: 8px 10px;
+    width: 100%;
+    padding: 8px 6px;
   }
 
   /* The right column dissolves, so its panel can span the screen as a sheet. */
@@ -3367,4 +3620,395 @@ div.event:hover {
   .inspector {
     bottom: 64px;
   }
+}
+
+/* ---------- Cell terminal: the cell's event feed as a log (--mono is set at the top) ---------- */
+
+/* Widened, the breakdown becomes the cell's screen: the terminal gets the room a log needs.
+   It starts below the screen tabs, which it would otherwise cover. */
+.inspector[data-wide='true'] {
+  top: 104px;
+  width: min(980px, calc(100vw - 440px));
+}
+
+.terminal {
+  --kind: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.terminal__bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inspector[data-wide='true'] .terminal__bar {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.terminal__kinds,
+.terminal__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.terminal__kind,
+.terminal__tool {
+  font: 500 var(--step--1) / 1 var(--body);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.terminal__kind {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.terminal__kind::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--kind);
+}
+
+.terminal__kind span {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.terminal__kind[aria-pressed='true'] {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--kind) 45%, transparent);
+}
+
+.terminal__kind[aria-pressed='false'] {
+  opacity: 0.55;
+}
+
+.terminal__kind[aria-pressed='false']::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--kind);
+}
+
+.terminal__tool[aria-pressed='true'] {
+  color: var(--frost);
+  border-color: var(--accent-line);
+}
+
+.terminal__kind:hover,
+.terminal__tool:hover {
+  color: var(--frost);
+}
+
+.terminal__kind:focus-visible,
+.terminal__tool:focus-visible,
+.terminal__search:focus-visible,
+.terminal__list:focus-visible,
+.terminal__line:focus-visible,
+.terminal__cell:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.terminal__search {
+  font: 400 var(--step--1) / 1 var(--body);
+  color: var(--text);
+  background: rgba(2, 7, 13, 0.6);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 5px 8px;
+  width: 150px;
+}
+
+.terminal__search::placeholder {
+  color: var(--faint);
+}
+
+.terminal__list {
+  height: 260px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: rgba(1, 5, 9, 0.85);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  overscroll-behavior: contain;
+}
+
+.terminal__list[data-wide='true'] {
+  height: min(52vh, 560px);
+}
+
+.terminal__line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: 92px 64px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  font: 400 12px / 1 var(--mono);
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.terminal__line:hover,
+.terminal__line[data-open='true'] {
+  background: var(--accent-soft);
+}
+
+.terminal__time {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.terminal__tag {
+  color: var(--kind);
+}
+
+.terminal__text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.terminal__kind--vitals,
+.terminal__line--vitals {
+  --kind: var(--tide);
+}
+
+.terminal__line--vitals .terminal__text {
+  color: var(--muted);
+}
+
+.terminal__kind--signal,
+.terminal__line--signal {
+  --kind: var(--honey);
+}
+
+.terminal__kind--decision,
+.terminal__line--decision {
+  --kind: var(--dusk);
+}
+
+.terminal__kind--lifecycle,
+.terminal__line--lifecycle {
+  --kind: var(--ok);
+}
+
+.terminal__kind--error,
+.terminal__line--error {
+  --kind: var(--ember);
+}
+
+.terminal__line--error .terminal__text {
+  color: #ffb3a3;
+}
+
+.terminal__kind--request,
+.terminal__line--request {
+  --kind: var(--ice);
+}
+
+.terminal__line--skipped {
+  cursor: default;
+}
+
+.terminal__line--skipped .terminal__text {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.terminal__empty {
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--muted);
+  font-size: var(--step--1);
+}
+
+.terminal__foot {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--step--1);
+}
+
+.terminal__record {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 10px 12px;
+  background: rgba(2, 7, 13, 0.7);
+}
+
+.terminal__record-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: var(--step--1);
+}
+
+.terminal__meta {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: var(--step--1);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.terminal__meta code {
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+.terminal__cell {
+  font: 400 12px / 1 var(--mono);
+  color: var(--accent);
+  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.terminal__cell:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+.terminal__json {
+  margin: 8px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  font: 400 11.5px / 1.5 var(--mono);
+  color: var(--ice);
+  white-space: pre;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .terminal__list {
+    scroll-behavior: auto;
+  }
+}
+
+/* In the narrow breakdown the text needs every column it can get: the kind shows as a stripe of its colour
+   (the filter chips name the colours), and the full tag comes back in the wide screen. */
+.inspector:not([data-wide='true']) .terminal__line {
+  grid-template-columns: 84px 1fr;
+  box-shadow: inset 2px 0 var(--kind);
+}
+
+.inspector:not([data-wide='true']) .terminal__tag {
+  display: none;
+}
+
+.inspector:not([data-wide='true']) .terminal__search {
+  flex: 1;
+}
+
+/* ---------- «Что изменилось»: deviations from the norm and events of a period ---------- */
+
+.changes {
+  pointer-events: auto;
+}
+
+.changes__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.changes__periods {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+
+.changes__periods button {
+  font: 500 var(--step--1) / 1 var(--body);
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  padding: 5px 9px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.changes__periods button + button {
+  border-left: 1px solid var(--line);
+}
+
+.changes__periods button[aria-pressed='true'] {
+  color: var(--frost);
+  background: var(--accent-soft);
+}
+
+.changes__periods button:hover {
+  color: var(--frost);
+}
+
+.changes__periods button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Items reach 8px past the column on each side (their hover background); the scroller makes room for that. */
+.changes__list {
+  max-height: 42vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin-left: -8px;
+  margin-right: -8px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.changes__item {
+  grid-template-columns: 10px 1fr;
+  align-items: start;
+}
+
+.changes__item i {
+  margin-top: 4px;
+}
+
+.changes__item--static {
+  cursor: default;
+}
+
+.changes__item--static:hover {
+  background: none;
+}
+
+.changes__when {
+  color: var(--text) !important;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.attention__item--glacier { --tone: var(--ok); }
+
+.changes__note {
+  margin: 10px 0 0;
+  max-width: 40ch;
+  font-size: var(--step--1);
+  color: var(--faint);
 }

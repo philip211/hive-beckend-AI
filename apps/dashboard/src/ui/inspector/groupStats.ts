@@ -118,6 +118,24 @@ export const loadRank = (cell: HiveCell, group: HiveCell[]) => {
   return others.filter((other) => other.load < cell.load).length / others.length
 }
 
+/** Median load of the group: half of the cells carry less, half more. */
+export const medianLoad = (group: HiveCell[]) => {
+  if (!group.length) return 0
+  const loads = group.map((cell) => cell.load).sort((a, b) => a - b)
+  const middle = Math.floor(loads.length / 2)
+  return loads.length % 2 ? loads[middle] : (loads[middle - 1] + loads[middle]) / 2
+}
+
+/** The cell's place in its group in plain words, from loadRank. */
+export const neighbourSentence = (rank: number | null) => {
+  if (rank === null) return 'В группе больше никого нет.'
+  if (rank >= 0.8) return 'Одна из самых загруженных сот группы.'
+  if (rank > 0.6) return 'Загружена больше, чем большинство соседей.'
+  if (rank >= 0.4) return 'Примерно посередине группы.'
+  if (rank >= 0.2) return 'Загружена меньше, чем большинство соседей.'
+  return 'Одна из самых свободных сот группы.'
+}
+
 /** Consecutive samples with the same state, merged, for the status track. */
 export const runsOf = (states: CellMoment[]) => {
   const runs: { moment: CellMoment; from: number; length: number }[] = []

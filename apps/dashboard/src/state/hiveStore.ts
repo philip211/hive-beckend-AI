@@ -13,6 +13,7 @@ import type {
 
 /** How the dashboard is connected to hive.stream; incompatible means a stream of another major version. */
 export type ConnectionState = 'connecting' | 'live' | 'mock' | 'reconnecting' | 'incompatible'
+import { receiveFeed } from './cellFeed'
 import { forgetCell } from './history'
 import type { Screen } from './screens'
 
@@ -43,15 +44,21 @@ export type Dance = { key: number; from: string; to: string[]; app: string; at: 
 /** A one-off ripple the scene should send out from a cell, e.g. where a breaker tripped (4). */
 export type Ping = { key: number; cellId: string; tone: 'ember' | 'glacier' | 'honey'; at: number }
 
+/** A pulse between the queen core and cells: out when she decides, in when a cell trembles (10). */
+export type QueenPulse = { key: number; direction: 'out' | 'in'; cellIds: string[]; at: number }
+
 /** Enough for the inspector to find a few lines about one group or cell; the journal shows the newest six. */
 const MAX_EVENTS = 150
 const MAX_DANCES = 6
 const MAX_PINGS = 6
+const MAX_QUEEN_PULSES = 8
 
 type HiveStore = {
   screen: Screen
   /** Mechanism picked on the mechanisms screen; null follows the newest journal line. */
   mechanismPin: number | null
+  /** What else the address names: a project and its tab, a settings section, a wizard step. */
+  param: string | null
   /** Cells in a stable order: the position in this list is the cell's slot on the sphere. */
   order: string[]
   cells: Record<string, HiveCell>
@@ -67,8 +74,17 @@ type HiveStore = {
   /** Newest first. */
   dances: Dance[]
   pings: Ping[]
+  queenPulses: QueenPulse[]
+  /** The pointer is over the queen core: the cells step back so she can be seen. */
+  coreHovered: boolean
   /** Scripted scenario position, with the moment it was received (performance.now() ms). Null for a real hive. */
   scenario: (ScenarioState & { receivedAt: number }) | null
+  /** The journal screen shows the hive's events or its storage evolution (ADR-0009). */
+  journalView: 'events' | 'storage'
+  setJournalView: (view: 'events' | 'storage') => void
+  /** The cell breakdown widened into a screen, so the terminal has room. */
+  wide: boolean
+  setWide: (wide: boolean) => void
   /** Sends a command to the stream; null when the stream takes none. */
   control: ((command: ControlCommand) => void) | null
   setControl: (control: ((command: ControlCommand) => void) | null) => void
@@ -76,10 +92,11 @@ type HiveStore = {
   setConnection: (connection: ConnectionState) => void
   select: (id: string | null) => void
   hover: (id: string | null) => void
+  hoverCore: (on: boolean) => void
   previewGroupOn: (group: string | null) => void
   togglePinnedGroup: (group: string) => void
   /** Leaving the groups screen closes any breakdown: the selection belongs to that screen. */
-  setScreen: (screen: Screen, mechanism?: number | null) => void
+  setScreen: (screen: Screen, mechanism?: number | null, param?: string | null) => void
   pinMechanism: (mechanism: number | null) => void
   /** Opens a group in the inspector, leaving any cell. */
   openGroup: (group: string) => void
@@ -186,6 +203,14 @@ const applySignal = (state: HiveStore, signal: HiveSignal): Partial<HiveStore> =
   const pings =
     tone && signal.cellId ? [{ key: eventKey++, cellId: signal.cellId, tone, at: now }, ...state.pings].slice(0, MAX_PINGS) : state.pings
 
+  const reach =
+    signal.kind === 'plan-approved' && signal.cellIds?.length
+      ? { direction: 'out' as const, cellIds: signal.cellIds }
+      : signal.kind === 'tremble' && signal.cellId
+        ? { direction: 'in' as const, cellIds: [signal.cellId] }
+        : null
+  const queenPulses = reach ? [{ key: eventKey++, ...reach, at: now }, ...state.queenPulses].slice(0, MAX_QUEEN_PULSES) : state.queenPulses
+
   const pulses =
     signal.kind === 'alarm'
       ? { ...state.pulses, alarm: now }
@@ -201,7 +226,7 @@ const applySignal = (state: HiveStore, signal: HiveSignal): Partial<HiveStore> =
     traceId: signal.traceId,
     at: signal.at,
   }
-  return { pulses, pings, events: addEvents(state.events, [event]) }
+  return { pulses, pings, queenPulses, events: addEvents(state.events, [event]) }
 }
 
 /** The group the sphere should isolate: a hover preview wins over the pinned one. */
@@ -212,6 +237,7 @@ const toGroups = { screen: 'groups' as const }
 
 export const useHiveStore = create<HiveStore>()((set) => ({
   screen: 'overview',
+  param: null,
   mechanismPin: null,
   order: [],
   cells: {},
@@ -225,7 +251,13 @@ export const useHiveStore = create<HiveStore>()((set) => ({
   events: [],
   dances: [],
   pings: [],
+  queenPulses: [],
+  coreHovered: false,
+  journalView: 'events',
+  setJournalView: (journalView) => set({ journalView }),
   scenario: null,
+  wide: false,
+  setWide: (wide) => set({ wide }),
   control: null,
   setControl: (control) => set({ control }),
 
@@ -237,6 +269,9 @@ export const useHiveStore = create<HiveStore>()((set) => ({
             order: message.cells.map((cell) => cell.id),
             cells: Object.fromEntries(message.cells.map((cell) => [cell.id, cell])),
             hive: message.hive ?? state.hive,
+            // A script announces itself with a scenario frame right after the snapshot; until then
+            // the source is taken for a real hive.
+            scenario: null,
           }
         case 'update': {
           const { next, added, events } = mergeUpdates(state.cells, message.cells)
@@ -266,6 +301,10 @@ export const useHiveStore = create<HiveStore>()((set) => ({
           return firstDelivery(message.signal.id) ? applySignal(state, message.signal) : state
         case 'scenario':
           return { scenario: { ...message.scenario, receivedAt: performance.now() } }
+        case 'cell-feed':
+          // The terminal reads the feed from its own store; the rest of the interface does not re-render.
+          receiveFeed(message)
+          return state
         default:
           return {}
       }
@@ -283,6 +322,7 @@ export const useHiveStore = create<HiveStore>()((set) => ({
       }
     }),
   hover: (hoveredId) => set((state) => (state.hoveredId === hoveredId ? state : { hoveredId })),
+  hoverCore: (coreHovered) => set((state) => (state.coreHovered === coreHovered ? state : { coreHovered })),
   previewGroupOn: (previewGroup) => set({ previewGroup }),
   togglePinnedGroup: (group) =>
     set((state) =>
@@ -292,9 +332,11 @@ export const useHiveStore = create<HiveStore>()((set) => ({
         : { ...toGroups, pinnedGroup: state.pinnedGroup === group ? null : group },
     ),
   openGroup: (group) => set({ ...toGroups, selectedId: null, pinnedGroup: group }),
-  setScreen: (screen, mechanism) =>
+  setScreen: (screen, mechanism, param) =>
     set((state) => ({
       screen,
+      // Another screen starts clean unless told what to show; the same screen keeps its place.
+      param: param === undefined ? (screen === state.screen ? state.param : null) : param,
       mechanismPin: mechanism === undefined ? state.mechanismPin : mechanism,
       ...(screen === 'groups' ? {} : { selectedId: null, pinnedGroup: null, previewGroup: null }),
     })),

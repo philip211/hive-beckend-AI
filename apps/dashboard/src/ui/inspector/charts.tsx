@@ -2,7 +2,7 @@ import { useId } from 'react'
 import { HISTORY_LENGTH, type CellMoment } from '../../state/history'
 import type { HiveCell } from '@hive/contracts'
 import { formatPercent } from '../format'
-import { CELL_MOMENT_LABEL, MOMENT_LABEL, runsOf, type GroupSummary } from './groupStats'
+import { CELL_MOMENT_LABEL, medianLoad, MOMENT_LABEL, neighbourSentence, runsOf, type GroupSummary } from './groupStats'
 
 const VIEW_W = 300
 const VIEW_H = 64
@@ -110,27 +110,23 @@ export const ThresholdField = ({ summary }: { summary: GroupSummary }) => {
   )
 }
 
-/** Where this cell's load sits among the rest of its group. */
+/** Where this cell's load sits among the rest of its group, against the median: a mean drawn next to
+ * "lower than most" reads as a mistake when the group is skewed. */
 export const AmongNeighbours = ({ cell, group, rank }: { cell: HiveCell; group: HiveCell[]; rank: number | null }) => {
-  const average = group.reduce((sum, other) => sum + other.load, 0) / Math.max(1, group.length)
-  const sentence =
-    rank === null
-      ? 'В группе больше никого нет.'
-      : rank >= 0.5
-        ? `Нагрузка выше, чем у ${formatPercent(rank)} соседей.`
-        : `Нагрузка ниже, чем у ${formatPercent(1 - rank)} соседей.`
+  const median = medianLoad(group)
+  const sentence = neighbourSentence(rank)
   return (
     <figure className="neighbours">
       <div className="neighbours__field" aria-hidden="true">
         {group.map((other) =>
           other.id === cell.id ? null : <span key={other.id} className="neighbours__dot" style={{ left: `${other.load * 100}%` }} />,
         )}
-        <span className="neighbours__average" style={{ left: `${average * 100}%` }} />
+        <span className="neighbours__average" style={{ left: `${median * 100}%` }} />
         <span className="neighbours__self" style={{ left: `${cell.load * 100}%` }} />
       </div>
       <div className="axis" aria-hidden="true">
         <span>0%</span>
-        <span className="axis__average">среднее {formatPercent(average)}</span>
+        <span className="axis__average">медиана {formatPercent(median)}</span>
         <span>100%</span>
       </div>
       <figcaption>{sentence}</figcaption>

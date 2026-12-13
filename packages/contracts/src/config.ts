@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema } from 'typebox'
+import { AppData, AppFiles, dataProblems } from './data.ts'
 
 /**
  * hive.config.yaml: every threshold, limit and mechanism switch of one hive, kept in the repository.
@@ -29,8 +30,20 @@ const RANGE = '^[\\^~]?\\d+(\\.\\d+){0,2}$'
 
 export const AppConfig = Type.Object(
   {
+    /** How people call the app, e.g. "Мафия"; the id under `apps` is for machines. */
+    title: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
     platforms: Type.Array(Type.Enum(['web', 'telegram', 'react-native', 'unity', 'server']), { minItems: 1 }),
     origins: Type.Array(Type.String({ pattern: '^https://[a-z0-9.-]+(:\\d+)?$' })),
+    /**
+     * Publishable keys (pk_…) the entrance accepts for this app. They only name the app, so they live here
+     * in the open. Rotation: add the new key, ship frontends with it, then remove the old one.
+     */
+    publishableKeys: Type.Array(Type.String({ pattern: '^pk_[A-Za-z0-9_]{16,64}$' }), { minItems: 1 }),
+    /**
+     * For a Telegram mini app: the environment variable holding the bot token, which checks the signature
+     * of initData. The token itself is a secret and never goes into this file.
+     */
+    telegramBotTokenEnv: Type.Optional(Type.String({ pattern: '^[A-Z][A-Z0-9_]*$' })),
     /** Capability → semver range the app is enabled for, e.g. data: "^1". */
     capabilities: Type.Object(
       {
@@ -48,13 +61,21 @@ export const AppConfig = Type.Object(
         rpsApp: Type.Integer({ minimum: 1 }),
         storageGb: Type.Number({ exclusiveMinimum: 0 }),
         aiTokensPerDay: Type.Integer({ minimum: 0 }),
+        /** Postgres connections the app may hold through PgBouncer; without it, a share of the budget by rpsApp. */
+        dbConnections: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
       },
       closed,
     ),
     slo: Type.Object({ p95Ms: Type.Number({ exclusiveMinimum: 0 }), errorRate: share() }, closed),
+    /** Collections the frontend reaches through the SDK (data.ts); needs the data capability. */
+    data: Type.Optional(AppData),
+    /** File buckets the frontend uploads to through the SDK (data.ts); needs the files capability. */
+    files: Type.Optional(AppFiles),
   },
   closed,
 )
+
+export type AppConfig = Static<typeof AppConfig>
 
 export const HiveConfig = Type.Object(
   {
@@ -97,6 +118,12 @@ export const HiveConfig = Type.Object(
         winter: mechanism({ enterAt: Type.Object({ cpu: share(), budget: Type.Number({ minimum: 0 }) }, closed) }),
         hygiene: mechanism({ anomalySigma: Type.Number({ exclusiveMinimum: 0 }), minHistory: duration() }),
         hysteresis: Type.Object({ cooldown: duration(), maxChangePerPlan: share() }, closed),
+        /**
+         * The storage rules the queen proposes index plans by (ADR-0009): a filtered read slower than
+         * slowReadMs on a table of at least minRowsForIndex rows is worth an index. What is slow depends
+         * on the app, so it is a setting; without it the rules' defaults hold (100 ms, 10 000 rows).
+         */
+        storage: Type.Optional(Type.Object({ slowReadMs: Type.Number({ exclusiveMinimum: 0 }), minRowsForIndex: Type.Integer({ minimum: 0 }) }, closed)),
       },
       closed,
     ),
@@ -129,9 +156,19 @@ export const configProblems = (config: HiveConfig) => {
   if (parseDuration(config.queen.heartbeat.electAfter) < 2 * parseDuration(config.queen.heartbeat.every)) {
     problems.push('queen.heartbeat.electAfter must cover at least two heartbeats')
   }
+  const keyOwners = new Map<string, string>()
   for (const [name, app] of Object.entries(config.apps)) {
     if (app.platforms.includes('web') && app.origins.length === 0) problems.push(`apps.${name}: a web app needs at least one origin`)
+    if (app.platforms.includes('telegram') && !app.telegramBotTokenEnv) problems.push(`apps.${name}: a Telegram app needs telegramBotTokenEnv to check initData`)
+    for (const key of app.publishableKeys) {
+      const owner = keyOwners.get(key)
+      if (owner) problems.push(`apps.${name}: publishable key ${key} already belongs to apps.${owner}`)
+      keyOwners.set(key, name)
+    }
     if (app.quotas.rpsUser > app.quotas.rpsApp) problems.push(`apps.${name}.quotas.rpsUser is above rpsApp`)
+    if (app.data && !app.capabilities.data) problems.push(`apps.${name}: collections need the data capability`)
+    if (app.data) problems.push(...dataProblems(name, app.data))
+    if (app.files && !app.capabilities.files) problems.push(`apps.${name}: file buckets need the files capability`)
   }
   return problems
 }

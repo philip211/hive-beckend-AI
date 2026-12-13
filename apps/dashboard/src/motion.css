@@ -1,0 +1,226 @@
+/*
+  Motion that belongs to the whole console rather than one part: screen transitions and the boot loader.
+  Durations and curves come from the tokens in styles.css. Everything here stops with the console's motion
+  setting (console.css) and with the system's «reduce motion» (below).
+*/
+
+/* ---------- Screen transitions (shell/motion.ts) ---------- */
+
+/*
+  The work area changes; the frame around it does not. The old screen lifts a little and blurs out fast,
+  the new one settles in from the direction of travel: down the menu it rises from below, up the menu it
+  comes down from above. Leaving is quicker than arriving, so the eye lands on the new screen.
+*/
+::view-transition-old(root) {
+  animation: vt-leave 190ms var(--ease-in) both;
+}
+
+::view-transition-new(root) {
+  animation: vt-arrive 460ms var(--ease-out) both;
+}
+
+:root[data-travel='up']::view-transition-old(root) { animation-name: vt-leave-up; }
+:root[data-travel='up']::view-transition-new(root) { animation-name: vt-arrive-up; }
+
+::view-transition-group(nav-rail),
+::view-transition-group(status-bar) {
+  animation-duration: 0s;
+}
+
+::view-transition-old(nav-rail),
+::view-transition-new(nav-rail),
+::view-transition-old(status-bar),
+::view-transition-new(status-bar) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+@keyframes vt-leave {
+  to { opacity: 0; transform: translateY(-8px) scale(0.994); filter: blur(5px); }
+}
+
+@keyframes vt-arrive {
+  from { opacity: 0; transform: translateY(14px) scale(0.996); filter: blur(8px); }
+}
+
+@keyframes vt-leave-up {
+  to { opacity: 0; transform: translateY(8px) scale(0.994); filter: blur(5px); }
+}
+
+@keyframes vt-arrive-up {
+  from { opacity: 0; transform: translateY(-14px) scale(0.996); filter: blur(8px); }
+}
+
+/* ---------- Boot: the console finding its hive (shell/BootLoader.tsx) ---------- */
+
+.boot {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  background-color: var(--ground);
+  background-image:
+    radial-gradient(600px 420px at 50% 46%, rgba(91, 231, 255, 0.1), transparent 70%),
+    radial-gradient(900px 600px at 50% 120%, rgba(255, 181, 71, 0.05), transparent 70%),
+    var(--comb);
+  animation: fade-in 0.4s var(--ease-out);
+}
+
+.boot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--grain);
+  opacity: 0.03;
+  pointer-events: none;
+}
+
+/* Leaving, the loader opens outward into the console: the mark grows and dissolves, the ground fades. */
+.boot[data-phase='leaving'] {
+  animation: boot-leave 0.7s var(--ease-in-out) forwards;
+  pointer-events: none;
+}
+
+.boot[data-phase='leaving'] .boot__card {
+  animation: boot-card-leave 0.7s var(--ease-in-out) forwards;
+}
+
+@keyframes boot-leave {
+  0% { opacity: 1; }
+  45% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes boot-card-leave {
+  to { transform: scale(1.18); opacity: 0; filter: blur(10px); }
+}
+
+.boot__card {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: min(360px, calc(100% - 48px));
+  text-align: center;
+}
+
+.boot__mark { overflow: visible; margin-bottom: 14px; filter: drop-shadow(0 0 18px rgba(91, 231, 255, 0.25)); }
+
+/* Each cell first draws its edge, then fills with a breath of light, one after another. */
+.boot__cell {
+  fill: rgba(91, 231, 255, 0);
+  stroke: var(--glacier);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation:
+    boot-draw 0.6s var(--ease-out) forwards,
+    boot-fill 2.4s var(--ease-in-out) infinite;
+}
+
+@keyframes boot-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes boot-fill {
+  0%, 100% { fill: rgba(91, 231, 255, 0.04); }
+  35% { fill: rgba(91, 231, 255, 0.28); }
+}
+
+/* fill-box: in SVG «center» would otherwise mean the corner of the view box, and the shapes would swing off it. */
+.boot__core {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: boot-core 1.8s var(--ease-in-out) infinite;
+}
+
+@keyframes boot-core {
+  0%, 100% { transform: scale(0.8); opacity: 0.75; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+
+/* A dashed orbit turning slowly round the mark: the hive is being looked for. */
+.boot__orbit {
+  fill: none;
+  stroke: rgba(91, 231, 255, 0.35);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 4;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: boot-turn 14s linear infinite;
+}
+
+@keyframes boot-turn {
+  to { transform: rotate(360deg); }
+}
+
+.boot__word {
+  margin: 0;
+  font-size: calc(22px * var(--font-scale));
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  text-indent: 0.32em;
+  color: var(--frost);
+  animation: rise 0.8s var(--ease-out) 0.3s backwards;
+}
+
+.boot__line {
+  margin: 0;
+  min-height: 1.5em;
+  font-size: var(--step-0);
+  color: var(--muted);
+  animation: arrive 0.4s var(--ease-out);
+}
+
+/* An honest indeterminate bar: a light travelling along a hairline, not a fake percentage. */
+.boot__bar {
+  position: relative;
+  width: 160px;
+  height: 2px;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(200, 232, 242, 0.08);
+}
+
+.boot__bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, var(--glacier), transparent);
+  box-shadow: 0 0 10px var(--glacier);
+  animation: boot-scan 1.4s var(--ease-in-out) infinite;
+}
+
+@keyframes boot-scan {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+.boot__hint {
+  margin: 18px 0 0;
+  max-width: 34ch;
+  font-size: var(--step--1);
+  color: var(--honey);
+  text-wrap: pretty;
+  animation: arrive 0.4s var(--ease-out);
+}
+
+/* With the console's motion off, the mark stands still but whole. */
+:root[data-motion='off'] .boot__cell { stroke-dashoffset: 0; fill: rgba(91, 231, 255, 0.12); }
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+
+  .boot__cell { stroke-dashoffset: 0; animation: none; fill: rgba(91, 231, 255, 0.12); }
+  .boot__orbit,
+  .boot__core,
+  .boot__bar::after { animation: none; }
+}

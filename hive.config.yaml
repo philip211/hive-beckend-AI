@@ -28,6 +28,7 @@ regulation:                      # bio-mechanisms, each behind a flag
   winter:       { enabled: true, enterAt: { cpu: 0.85, budget: 1.0 } }  # (7)
   hygiene:      { enabled: true, anomalySigma: 4, minHistory: 24h }     # (9)
   hysteresis:   { cooldown: 120s, maxChangePerPlan: 0.2 }
+  storage:      { slowReadMs: 100, minRowsForIndex: 10000 }        # index rule: a read this slow on a table this big
 
 queen:                           # changed by a person only
   enabled: false                 # switched on at stage 4
@@ -37,10 +38,55 @@ queen:                           # changed by a person only
   autonomy: { startAt: B, minAccuracy: 0.8 }   # trust is earned
   heartbeat: { every: 5s, electAfter: 15s }
 
+# Publishable keys (pk_) only name an app and are safe in a frontend, so they live here. Bot tokens are secrets:
+# only the name of the environment variable that holds one is written here.
 apps:
   letok:
+    title: Леток
     platforms: [web, telegram]
     origins: ["https://letok.example.com"]
-    capabilities: { data: "^1", stream: "^1", auth: "^1" }
+    publishableKeys: [pk_dev_letok_4f9a1c7e2b]
+    telegramBotTokenEnv: HIVE_LETOK_BOT_TOKEN
+    capabilities: { data: "^1", stream: "^1", auth: "^1", files: "^1" }
     quotas: { rpsUser: 10, rpsApp: 2000, storageGb: 5, aiTokensPerDay: 0 }
     slo: { p95Ms: 150, errorRate: 0.001 }
+    # Collections the frontend reaches through the SDK: hive.data('reviews').where(...).live(...).
+    # The entrance makes them tables in the app's database (schema data), only ever adding to them.
+    data:
+      collections:
+        reviews:
+          fields:
+            sku: { type: text, maxLength: 64 }
+            authorId: { type: uuid }
+            stars: { type: integer }
+            text: { type: text, maxLength: 2000, optional: true }
+            createdAt: { type: timestamp, auto: now }
+          owner: authorId
+          read: public
+          write: owner
+          live: true
+          indexes: [[sku, createdAt]]
+        wishlist:
+          fields:
+            userId: { type: uuid }
+            sku: { type: text, maxLength: 64 }
+            addedAt: { type: timestamp, auto: now }
+          owner: userId
+          read: owner
+          write: owner
+          live: true
+    # Files go through the entrance into the hive's object storage: hive.files.upload('review-photos', blob).
+    # The type is checked against the list and against the first bytes; only images show inline.
+    files:
+      buckets:
+        review-photos: { maxMb: 5, types: ["image/png", "image/jpeg", "image/webp"], read: public, write: owner }
+  # The pilot (ADR-0002). The origin is a placeholder until the game has its address.
+  mafia:
+    title: Мафия
+    platforms: [web, telegram]
+    origins: ["https://mafia.example.com"]
+    publishableKeys: [pk_dev_mafia_8d2e6b1f0a]
+    telegramBotTokenEnv: HIVE_MAFIA_BOT_TOKEN
+    capabilities: { data: "^1", stream: "^1", auth: "^1", ai: "^1" }
+    quotas: { rpsUser: 20, rpsApp: 3000, storageGb: 5, aiTokensPerDay: 200000 }
+    slo: { p95Ms: 120, errorRate: 0.001 }

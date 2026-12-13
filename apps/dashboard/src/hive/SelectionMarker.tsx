@@ -4,7 +4,6 @@ import { useMemo, useRef } from 'react'
 import { AdditiveBlending, DoubleSide, Group, Matrix4, Quaternion, ShaderMaterial } from 'three'
 import { useHiveStore } from '../state/hiveStore'
 import { sceneColors } from '../theme'
-import { DecodeText } from '../ui/DecodeText'
 import { formatPercent } from '../ui/format'
 import { STATUS_LABEL } from '../ui/labels'
 import { useReducedMotion } from '../ui/useReducedMotion'
@@ -100,16 +99,14 @@ export const SelectionMarker = () => {
             <path d="M0 60 34 26H120" pathLength={1} />
           </svg>
           {cellData && (
+            // The same plate as the hover tip, so a picked cell reads like a pointed one, only pinned.
             <div className="lock__tag">
+              <span className={`status-dot status-dot--${cellData.trembling ? 'tremble' : cellData.status}`} aria-hidden="true" />
               <b>
-                <DecodeText text={cellData.name} />
+                <span className="arrive" key={cellData.name}>{cellData.name}</span>
               </b>
               <span>
-                {cellData.trembling
-                  ? 'тремор'
-                  : working
-                    ? `нагрузка ${formatPercent(cellData.load)}`
-                    : STATUS_LABEL[cellData.status].toLowerCase()}
+                {cellData.trembling ? 'тремор' : working ? formatPercent(cellData.load) : STATUS_LABEL[cellData.status].toLowerCase()}
               </span>
             </div>
           )}

@@ -12,6 +12,7 @@ import { summarizeGroup } from './inspector/groupStats'
 import { BREAKER_LABEL, describeEvent, LADDER_STEPS, THREAT_LABEL } from './labels'
 import { liveStatus, MECHANISMS, type LiveContext } from './mechanisms'
 import { PlanCard, useLatestPlan } from './PlanPanel'
+import { Empty } from './Empty'
 
 /** Everything the live status lines read, refreshed once a second and on every store change. */
 const useLiveContext = (): LiveContext => {
@@ -79,7 +80,7 @@ const CELLS: [string, string, string] = ['сота', 'соты', 'сот']
 /** Cells as links, for mechanisms that act on a few named cells. */
 const CellLinks = ({ cells, empty }: { cells: HiveCell[]; empty: string }) => {
   const select = useHiveStore((state) => state.select)
-  if (!cells.length) return <p className="mechanism-live__empty">{empty}</p>
+  if (!cells.length) return <Empty className="mechanism-live__empty">{empty}</Empty>
   return (
     <ul className="cell-links">
       {cells.slice(0, 8).map((cell) => (
@@ -139,7 +140,7 @@ const LiveData = ({ number, context }: { number: number; context: LiveContext })
           <PlanCard plan={plan} />
         </>
       ) : (
-        <p className="mechanism-live__empty">Матка ещё ничего не предлагала.</p>
+        <Empty className="mechanism-live__empty">Матка ещё ничего не предлагала.</Empty>
       )
     case 6:
       return (
@@ -192,7 +193,7 @@ const LiveData = ({ number, context }: { number: number; context: LiveContext })
         </p>
       )
     case 11:
-      return events.length ? <EventList events={events.slice(0, 5)} causes /> : <p className="mechanism-live__empty">Журнал пока пуст.</p>
+      return events.length ? <EventList events={events.slice(0, 5)} causes /> : <Empty className="mechanism-live__empty">Журнал пока пуст.</Empty>
     case 12:
       return hive.swarm ? (
         <div className="swarm-live">
@@ -205,7 +206,7 @@ const LiveData = ({ number, context }: { number: number; context: LiveContext })
           <span className="caption">переехало {formatPercent(hive.swarm.progress)}</span>
         </div>
       ) : (
-        <p className="mechanism-live__empty">Ни одно приложение не переросло общий улей.</p>
+        <Empty className="mechanism-live__empty">Ни одно приложение не переросло общий улей.</Empty>
       )
     default:
       return null

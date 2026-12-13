@@ -6,7 +6,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TSchema } from 'typebox'
-import { CellManifest, EVENTS, HiveConfig, HiveEvent, Plan, PROTOCOL_VERSION, PUBLISHED_STREAM_MESSAGES, SIGNALS, SYSTEM_EVENTS } from '../src/index.ts'
+import { AppsReport, CellManifest, ChangesReport, EntranceError, EVENTS, Hello, HiveConfig, HiveEvent, Plan, PROTOCOL_VERSION, PUBLISHED_STREAM_MESSAGES, SIGNALS, SYSTEM_EVENTS, Welcome } from '../src/index.ts'
 
 const out = join(import.meta.dirname, '..', 'dist', 'json-schema')
 rmSync(out, { recursive: true, force: true })
@@ -17,6 +17,11 @@ const files: Record<string, TSchema> = {
   'hive-event.json': HiveEvent,
   'hive-config.json': HiveConfig,
   'plan.json': Plan,
+  'changes-report.json': ChangesReport,
+  'apps-report.json': AppsReport,
+  'entrance/hello.json': Hello,
+  'entrance/welcome.json': Welcome,
+  'entrance/error.json': EntranceError,
   ...Object.fromEntries(Object.entries(PUBLISHED_STREAM_MESSAGES).map(([type, schema]) => [`stream/${type}@${PROTOCOL_VERSION}.json`, schema])),
   ...Object.fromEntries([...EVENTS, ...SIGNALS, ...SYSTEM_EVENTS].map((event) => [`events/${event.schemaref}.json`, event.schema])),
 }

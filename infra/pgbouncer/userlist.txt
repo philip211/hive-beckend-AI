@@ -1,3 +1,6 @@
 "letok-orders" "letok-orders-dev"
 "letok-receipts" "letok-receipts-dev"
+"hive-stream" "hive-stream-dev"
+"hive-entrance" "hive-entrance-dev"
+"letok-data" "letok-data-dev"
 "hive" "hive-dev"

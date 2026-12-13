@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { historyVersion, subscribeHistory } from '../../state/history'
+import { useDisplayedCells } from '../../state/displayClock'
 import { useHiveStore } from '../../state/hiveStore'
 import type { HiveCell } from '@hive/contracts'
-import { DecodeText } from '../DecodeText'
 import { plural } from '../format'
 import { TIER_LABEL } from '../labels'
 import { CellView } from './CellView'
@@ -24,9 +24,10 @@ const Chevron = ({ direction }: { direction: 'left' | 'right' }) => (
  * the comb or the journal. From a cell, the group is one step back; Escape takes that step.
  */
 export const Inspector = () => {
-  const { selectedId, pinnedGroup, cells, order } = useHiveStore(
-    useShallow((state) => ({ selectedId: state.selectedId, pinnedGroup: state.pinnedGroup, cells: state.cells, order: state.order })),
+  const { selectedId, pinnedGroup, order, wide } = useHiveStore(
+    useShallow((state) => ({ selectedId: state.selectedId, pinnedGroup: state.pinnedGroup, order: state.order, wide: state.wide })),
   )
+  const cells = useDisplayedCells()
   const { select, openGroup, closeInspector } = useHiveStore(
     useShallow((state) => ({ select: state.select, openGroup: state.openGroup, closeInspector: state.closeInspector })),
   )
@@ -77,7 +78,7 @@ export const Inspector = () => {
     if (!cellOpen) return
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return
-      if ((event.target as HTMLElement | null)?.closest?.('.comb__field, input, textarea')) return
+      if ((event.target as HTMLElement | null)?.closest?.('.comb__field, input, textarea, [role="tab"]')) return
       if (event.key === 'ArrowRight') stepRef.current(1)
       if (event.key === 'ArrowLeft') stepRef.current(-1)
     }
@@ -99,7 +100,7 @@ export const Inspector = () => {
   const tabIndex = open ? 0 : -1
 
   return (
-    <aside className="inspector" data-open={open} aria-hidden={!open} aria-label={cell ? `Сота ${cell.name}` : `Группа ${groupName}`}>
+    <aside className="inspector" data-open={open} data-wide={wide && !!cell} aria-hidden={!open} aria-label={cell ? `Сота ${cell.name}` : `Группа ${groupName}`}>
       <div className="frame">
         <div className="frame__inner inspector__inner">
           <header className="inspector__head">
@@ -134,7 +135,7 @@ export const Inspector = () => {
           </header>
 
           <h2 className="inspector__name">
-            <DecodeText text={cell?.name ?? groupName} />
+            <span className="arrive" key={cell?.name ?? groupName}>{cell?.name ?? groupName}</span>
           </h2>
           {!cell && sample && (
             <p className="caption inspector__about">

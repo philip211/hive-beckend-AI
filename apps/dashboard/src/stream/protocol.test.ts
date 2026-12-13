@@ -12,6 +12,9 @@ describe('parseMessage', () => {
     expect(parseMessage(frame({ type: 'signal', signal: { kind: 'alarm', at: 1 } }))?.type).toBe('signal')
     const scenario = { cycleSeconds: 136, second: 12, chapters: [{ at: 6, mechanisms: [3], title: 'Тремор' }], controllable: true }
     expect(parseMessage(frame({ type: 'scenario', scenario }))?.type).toBe('scenario')
+    const event = { id: 'e1', at: 1, kind: 'vitals', summary: 'нагрузка 20%', origin: 'bus', envelope: {} }
+    expect(parseMessage(frame({ type: 'cell-feed', cellId: 'a', events: [event], skipped: 3 }))?.type).toBe('cell-feed')
+    expect(parseMessage(frame({ type: 'cell-feed', cellId: 'a', events: [{ id: 'e1' }] }))).toBeNull()
   })
 
   it('drops frames that are not well formed', () => {

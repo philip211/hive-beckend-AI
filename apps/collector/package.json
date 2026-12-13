@@ -1,0 +1,18 @@
+{
+  "name": "@hive/collector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The storage collector (ADR-0009): reads how each cell uses its Postgres schema, with the cell's own role, and publishes storage snapshots.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/cell-kit": "*",
+    "@hive/contracts": "*",
+    "@hive/storage": "*"
+  }
+}

@@ -23,10 +23,13 @@ export const manifest: CellManifest = {
     },
   ],
   consumes: [],
+  calls: [{ name: 'stats', summary: 'Сколько заказов принято всего и за последний час' }],
   emits: [{ subject: OrderCreated.topic, schema: OrderCreated.schemaref }],
   data: { tables: [{ name: 'orders', access: 'rw' }], personalData: true },
   egress: [],
   resources: { cpu: '250m', memory: '256Mi', maxInstances: 4, minInstances: 1 },
   slo: { p95Ms: 150, errorRate: 0.001 },
   threshold: { min: 0.3, max: 0.8 },
+  // an order never changes once stored: under pressure the front may answer it from a cache for half a minute
+  pressure: { cache: [{ route: 'GET /orders/:id', ttlSeconds: 30 }] },
 }

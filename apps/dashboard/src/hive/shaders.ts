@@ -117,6 +117,9 @@ export const cellFragmentShader = /* glsl */ `
   uniform float uWinter;
   uniform float uThreat;  // 0 to 1
   uniform float uAlarm;   // seconds since the last hive.alarm
+  uniform float uCoreLight; // 0 to about 1: how brightly the queen core lights the cells from inside
+  uniform vec3 uCoreColor;
+  uniform float uCoreFocus; // 0 to 1: the pointer is on the core, so the cells step back to 30%
   uniform vec3 uActive;
   uniform vec3 uError;
   uniform vec3 uHot;
@@ -201,7 +204,17 @@ export const cellFragmentShader = /* glsl */ `
       color += uHot * hatch * quarantine * 0.07;
     }
 
-    color *= visibility * mix(1.0, 0.1, vDim) * vAppear;
+    // The core as a light source: a warm wash on the faces turned towards her. Those are the inner
+    // faces of the far cells, seen through the hive; the near ones get only what leaks through the glass.
+    float inner = smoothstep(0.15, -0.55, vFacing);
+    float lit = vPart < 0.5 ? 0.45 : 0.25 + pow(clamp(vEdge, 0.0, 1.0), 2.0) * 0.6;
+    vec3 warm = uCoreColor * uCoreLight * (0.012 + inner * 0.11) * lit;
+
+    // Near cells right over the core step back a little, so she shows through the comb.
+    float axis = length(cross(normalize(vWorld - cameraPosition), -cameraPosition));
+    float overCore = (1.0 - smoothstep(0.3, 0.85, axis)) * smoothstep(0.1, 0.5, vFacing);
+    color *= visibility * mix(1.0, 0.3, uCoreFocus) * (1.0 - overCore * 0.45);
+    color = (color + warm) * mix(1.0, 0.1, vDim) * vAppear;
     gl_FragColor = vec4(color, 1.0);
   }
 `
@@ -286,6 +299,110 @@ export const orbFragmentShader = /* glsl */ `
   void main() {
     float facing = clamp(dot(normalize(vNormal), normalize(cameraPosition - vWorld)), 0.0, 1.0);
     gl_FragColor = vec4(uColor * uStrength * (0.25 + 0.75 * pow(facing, 1.5)), 1.0);
+  }
+`
+
+/** The queen's plasma shell: needs the local position, so the noise turns with the shell and not with the camera. */
+export const plasmaVertexShader = /* glsl */ `
+  varying vec3 vWorld;
+  varying vec3 vNormal;
+  varying vec3 vLocal;
+  void main() {
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorld = world.xyz;
+    vNormal = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
+    vLocal = position;
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`
+
+/**
+ * Plasma: fbm filaments over a fresnel edge. uPhase is advanced on the CPU, so a change of
+ * speed never makes the pattern jump. Kept below the bloom threshold: only the nucleus blooms.
+ */
+export const plasmaFragmentShader = /* glsl */ `
+  uniform vec3 uColor;
+  uniform vec3 uHot;
+  uniform float uPhase;
+  uniform float uStrength;
+  varying vec3 vWorld;
+  varying vec3 vNormal;
+  varying vec3 vLocal;
+
+  float hash(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+
+  float noise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash(i), hash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+      mix(mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + 1.0), f.x), f.y),
+      f.z);
+  }
+
+  float fbm(vec3 p) {
+    float value = 0.0;
+    float amplitude = 0.5;
+    for (int i = 0; i < 4; i++) {
+      value += amplitude * noise(p);
+      p = p * 2.03 + vec3(1.7, 9.2, 3.1);
+      amplitude *= 0.5;
+    }
+    return value;
+  }
+
+  void main() {
+    float facing = abs(dot(normalize(vNormal), normalize(cameraPosition - vWorld)));
+    float fresnel = pow(1.0 - facing, 2.2);
+    vec3 p = normalize(vLocal) * 2.6;
+    float t = uPhase;
+    float warp = fbm(p * 1.6 - vec3(t * 0.5, t * 0.2, -t * 0.3));
+    float swirl = fbm(p + vec3(t * 0.6, -t * 0.4, t * 0.3) + warp * 1.4);
+    float filaments = smoothstep(0.42, 0.8, swirl);
+    vec3 color = mix(uColor, uHot, filaments * 0.45) * (fresnel * 0.8 + filaments * (0.2 + 0.5 * facing));
+    gl_FragColor = vec4(color * uStrength, 1.0);
+  }
+`
+
+/**
+ * Pulses between the queen and the cells (10). Each instance is one mote on one path; where it is
+ * on the path is worked out here from its start time, so the CPU only writes a pulse once.
+ */
+export const queenPulseVertexShader = /* glsl */ `
+  attribute vec3 aTarget;   // the cell's centre, in world units
+  attribute vec3 aTiming;   // start time, direction (1 out, -1 in), lag behind the head (0 head, >0 trail)
+  uniform float uTime;
+  uniform float uTravel;
+  varying float vAlpha;
+
+  void main() {
+    float age = uTime - aTiming.x - aTiming.z * 0.05;
+    float p = clamp(age / uTravel, 0.0, 1.0);
+    float eased = p * p * (3.0 - 2.0 * p);
+    float along = aTiming.y > 0.0 ? eased : 1.0 - eased;
+    float alive = step(0.0, age) * step(age, uTravel + 0.35);
+    // A short swell where the mote arrives, then gone.
+    float arrive = smoothstep(uTravel - 0.1, uTravel + 0.05, age) * (1.0 - smoothstep(uTravel + 0.05, uTravel + 0.35, age));
+    float size = (1.0 - aTiming.z * 0.28) * (1.0 + arrive * 1.6) * alive;
+    vAlpha = (1.0 - aTiming.z * 0.3) * (0.35 + 0.65 * sin(p * 3.14159) + arrive) * alive;
+    // Inward pulses, a cell reporting to her, are quieter than her decisions going out.
+    vAlpha *= aTiming.y > 0.0 ? 1.0 : 0.7;
+    vec3 world = aTarget * along + position * size;
+    gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(world, 1.0);
+  }
+`
+
+export const queenPulseFragmentShader = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uStrength;
+  varying float vAlpha;
+  void main() {
+    gl_FragColor = vec4(uColor * vAlpha * uStrength, 1.0);
   }
 `
 

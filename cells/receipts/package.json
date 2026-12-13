@@ -11,7 +11,7 @@
     "start": "node --env-file-if-exists=.env src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests --exclude \"**/*.int.test.ts\"",
-    "test:integration": "vitest run int.test"
+    "test:integration": "vitest run int.test --passWithNoTests"
   },
   "dependencies": {
     "@hive/cell-kit": "*",

@@ -1,19 +1,57 @@
-# Local hive: Postgres, PgBouncer in front of it, NATS with JetStream.
-# Development only: the passwords below are fixed and public. `npm run hive -- up` starts it and
+# Local hive: Postgres, PgBouncer in front of it, NATS with JetStream, MinIO for the backups.
+# Development only: the passwords below are fixed and public. The backup keys are not: `hive up`
+# generates them once into infra/.env.backup (ignored by git) and prints where they are. `npm run hive -- up` starts it and
 # creates the streams; `npm run hive -- down` stops it (add -v to drop the data).
 name: hive
 
 services:
   postgres:
-    image: postgres:17-alpine
+    # The official Debian image plus WAL-G, HypoPG and pgvector (infra/postgres/Dockerfile).
+    build: ./postgres
+    image: hive/postgres:17
+    # pg_stat_statements for the storage collector (ADR-0009); utility statements are not its business.
+    # Every finished log segment goes to the backup storage through WAL-G; an idle minute still closes
+    # its segment, so at most a minute of writes is ever only on this machine.
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track_utility=off
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=wal-g wal-push %p
+      - -c
+      - archive_timeout=60
+      # The ceiling the apps' connection budget is split from (tools/postgresConfig.ts, connectionBudget).
+      - -c
+      - max_connections=200
+    env_file:
+      - path: .env.backup
+        required: false
     environment:
       POSTGRES_USER: hive
       POSTGRES_PASSWORD: hive-dev
       POSTGRES_DB: hive
       POSTGRES_INITDB_ARGS: --auth=scram-sha-256
+      # WAL-G: where and how; the keys come from .env.backup
+      WALG_S3_PREFIX: s3://hive-backups/postgres
+      AWS_ENDPOINT: http://minio:9000
+      AWS_S3_FORCE_PATH_STYLE: "true"
+      AWS_REGION: us-east-1
+      WALG_COMPRESSION_METHOD: zstd
+      WALG_LIBSODIUM_KEY_TRANSFORM: hex
+      # a full backup, then up to six deltas against it
+      WALG_DELTA_MAX_STEPS: "6"
+      PGHOST: /var/run/postgresql
+      PGUSER: hive
+      PGPASSWORD: hive-dev
+      PGDATABASE: hive
     ports:
-      # direct access, for migrations and psql; cells send their queries through PgBouncer
-      - "127.0.0.1:5432:5432"
+      # direct access on 5532, not 5432, which other local projects usually hold: for migrations
+      # and psql; cells send their queries through PgBouncer
+      - "127.0.0.1:5532:5432"
     volumes:
       - postgres:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -55,6 +93,22 @@ services:
       timeout: 3s
       retries: 30
 
+  # S3-compatible storage for the backups. On a real server this is a remote bucket instead.
+  # `hive up` creates the bucket (hive-backups) once MinIO answers.
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    env_file:
+      - path: .env.backup
+        required: false
+    ports:
+      # 9000 and 9010 are often held by other local projects' MinIO
+      - "127.0.0.1:9120:9000"
+      - "127.0.0.1:9121:9001"
+    volumes:
+      - minio:/data
+
 volumes:
   postgres:
   nats:
+  minio:

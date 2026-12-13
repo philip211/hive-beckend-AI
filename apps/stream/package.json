@@ -8,12 +8,20 @@
     "start": "node src/main.ts",
     "stress": "node src/stress.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "live": "node src/main.ts --live",
+    "dev": "node --watch src/main.ts"
   },
   "dependencies": {
+    "@hive/analytics": "*",
+    "@hive/cell-kit": "*",
     "@hive/contracts": "*",
     "@hive/simulation": "*",
-    "ws": "^8.23.1"
+    "@hive/storage": "*",
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
+    "ws": "^8.23.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/ws": "^8.18.2"

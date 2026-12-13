@@ -9,6 +9,7 @@ import { CellComb } from './CellComb'
 import { StateBar, ThresholdField, Trend } from './charts'
 import { summarizeGroup, type CellOrder } from './groupStats'
 import { OrderSwitch } from './OrderSwitch'
+import { Empty } from '../Empty'
 
 type GroupViewProps = {
   name: string
@@ -103,7 +104,7 @@ export const GroupView = ({ name, cells, ordered, order, onOrder }: GroupViewPro
           Следы группы
           <span className="section-title__hint">из журнала улья</span>
         </h3>
-        {events.length ? <EventList events={events} causes /> : <p className="inspector__empty">С соседями по группе пока ничего не случалось.</p>}
+        {events.length ? <EventList events={events} causes /> : <Empty className="inspector__empty">С соседями по группе пока ничего не случалось.</Empty>}
       </section>
     </>
   )

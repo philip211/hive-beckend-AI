@@ -16,7 +16,7 @@ const glowMaterial = (fragmentShader: string, uniforms: Record<string, { value: 
     transparent: true,
     blending: AdditiveBlending,
     depthWrite: false,
-    side: back ? BackSide : undefined,
+    ...(back ? { side: BackSide } : {}),
     toneMapped: false,
   })
 
@@ -96,9 +96,9 @@ export const Atmosphere = () => {
     halo.uniforms.uAppear.value = reducedMotion ? 1 : Math.min(1, Math.max(0, (clock.elapsedTime - 0.8) / 2.2))
     halo.uniforms.uStrength.value += (haloTarget - halo.uniforms.uStrength.value) * ease(2)
 
-    // In winter the core is what stays warm: it turns to honey and glows brighter.
-    const coreTarget = 0.02 + activity * 0.07 + cold * 0.1
-    core.uniforms.uColor.value.copy(sceneColors.active).lerp(sceneColors.honey, cold)
+    // A faint inner haze only: the queen core is the light at the centre, and in winter both go dim and cool.
+    const coreTarget = (0.015 + activity * 0.05) * (1 - cold * 0.4)
+    core.uniforms.uColor.value.copy(sceneColors.active).lerp(sceneColors.ice, cold * 0.6)
     core.uniforms.uStrength.value += (coreTarget - core.uniforms.uStrength.value) * ease(2)
   })
 

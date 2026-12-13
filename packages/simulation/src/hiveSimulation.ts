@@ -15,6 +15,7 @@ import type {
   ThreatLevel,
 } from '@hive/contracts'
 import { newEventId, newTraceId, PROTOCOL_VERSION } from '@hive/contracts'
+import { createStorageStory } from './storageStory.ts'
 
 /**
  * A scripted hive: the dashboard runs it in the browser when there is no stream,
@@ -123,6 +124,7 @@ const initialHive = (cells: Iterable<HiveCell>, dances: Map<string, number>): Hi
   apps: countApps(cells, dances),
   breakers: BREAKERS.map((breaker) => ({ ...breaker })),
   swarm: null,
+  storage: [],
 })
 
 export type HiveSimulation = {
@@ -132,6 +134,8 @@ export type HiveSimulation = {
   scenario: () => Extract<HiveMessage, { type: 'scenario' }>
   /** Calms the hive and plays the scenario from this second of the cycle. */
   jump: (at: number) => void
+  /** A person approves or rejects what waits for one; returns why it could not be done, or null. */
+  decide: (subject: 'plan' | 'storage', id: string, decision: 'approve' | 'reject') => string | null
   /**
    * The real guard of the server reports a threat it measured itself (8). The hive shows the higher of
    * that and the scenario's own; a rise comes with an alarm and its cause.
@@ -182,6 +186,9 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
     onMessage({ type: 'hive', state })
   }
 
+  // Storage evolution (ADR-0009): the advisor's proposals, played through their checks.
+  const storageStory = createStorageStory((storage) => setHive({ storage }))
+
   /** Threat comes from two places: the scenario's chapter and the server's real guard. */
   let scriptedThreat: ThreatLevel = 0
   let guardThreat: ThreatLevel = 0
@@ -223,13 +230,16 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
     setHive({ apps })
   }
 
-  const proposePlan = (chain: string, title: string, reason: string, detail: string, rival?: QuorumPlan['rival']) => {
+  /** The machine checks every plan goes through; a class C plan also waits for a person (`human`). */
+  const MACHINE_CHECKS: QuorumCheckKey[] = ['policy', 'dry-run', 'reviewer', 'canary']
+
+  const proposePlan = (chain: string, title: string, reason: string, detail: string, rival?: QuorumPlan['rival'], keys = MACHINE_CHECKS) => {
     setHive({
       plan: {
         id: `plan-${cycle}-${title.length}`,
         title,
         reason,
-        checks: (['policy', 'dry-run', 'reviewer', 'canary'] as const).map((key) => ({ key, state: 'pending' })),
+        checks: keys.map((key) => ({ key, state: 'pending' })),
         status: 'voting',
         proposedAt: Date.now(),
         rival,
@@ -238,11 +248,12 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
     signal('plan-proposed', { detail, cause: reason, chain })
   }
 
-  const approvePlan = (chain: string, detail: string) => {
-    setCheck('canary', 'passed')
+  /** Approval passes what was still running, and names the cells the decision reaches, for the pulse from the queen. */
+  const approvePlan = (chain: string, detail: string, reach: HiveCell[] = []) => {
     const checks = hive.plan?.checks.length ?? 4
-    if (hive.plan) setHive({ plan: { ...hive.plan, status: 'approved' } })
-    signal('plan-approved', { detail, cause: `кворум: пройдены ${checks} из ${checks} независимых проверок`, chain })
+    if (hive.plan) setHive({ plan: { ...hive.plan, status: 'approved', checks: hive.plan.checks.map((check) => ({ ...check, state: 'passed' })) } })
+    const cellIds = reach.slice(0, 24).map((cell) => cell.id)
+    signal('plan-approved', { detail, cause: `кворум: пройдены ${checks} из ${checks} независимых проверок`, chain, ...(cellIds.length ? { cellIds } : {}) })
   }
 
   /**
@@ -294,6 +305,7 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
 
   /** The scenario: second of the cycle → what happens. */
   const scenario: [number, () => void][] = [
+    ...storageStory.beats,
     [
       0,
       () => {
@@ -344,7 +356,7 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
     [
       27,
       () => {
-        approvePlan('plan', 'catalog v2.5')
+        approvePlan('plan', 'catalog v2.5', groupCells('catalog'))
         rollout('full')
       },
     ],
@@ -442,6 +454,8 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
         // (4) The LLM provider fails: the breaker cuts the path and ai answers from cache.
         const cell = pick(groupCells('ai').filter((c) => c.status === 'active' || c.status === 'idle'))
         setBreaker('llm-provider', 'open')
+        // The queen reasons with the same provider: without it she plans from the library of tested templates.
+        setHive({ queen: { ...hive.queen, mind: 'library' } })
         startChain('llm')
         signal('breaker-open', { cellId: cell?.id, detail: 'llm-provider', cause: '5 таймаутов подряд по 10 с', chain: 'llm' })
       },
@@ -474,12 +488,13 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
     ],
     [92.5, () => (setCheck('dry-run', 'passed'), setCheck('reviewer', 'running'))],
     [94, () => (setCheck('reviewer', 'passed'), setCheck('canary', 'running'))],
-    [96, () => approvePlan('llm', 'кеш ответов для ai')],
+    [96, () => approvePlan('llm', 'кеш ответов для ai', groupCells('ai'))],
     [100, () => (setHive({ plan: null }), setBreaker('llm-provider', 'half-open'))],
     [
       103,
       () => {
         setBreaker('llm-provider', 'closed')
+        setHive({ queen: { ...hive.queen, mind: 'model' } })
         signal('breaker-closed', {
           cellId: pick(groupCells('ai'))?.id,
           detail: 'llm-provider',
@@ -499,17 +514,21 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
           `Роение: выделить «${SWARMING_APP}» в отдельный улей`,
           `«${SWARMING_APP}» занимает ${share}% экземпляров и тормозит соседей`,
           `роение «${SWARMING_APP}»`,
+          undefined,
+          // Moving an app into its own hive cannot be undone: class C, a person confirms.
+          [...MACHINE_CHECKS, 'human'],
         )
       },
     ],
-    [107.5, () => setCheck('policy', 'running')],
-    [109, () => (setCheck('policy', 'passed'), setCheck('dry-run', 'running'))],
-    [111, () => (setCheck('dry-run', 'passed'), setCheck('reviewer', 'running'))],
-    [113, () => (setCheck('reviewer', 'passed'), setCheck('canary', 'running'))],
+    [107, () => setCheck('policy', 'running')],
+    [108, () => (setCheck('policy', 'passed'), setCheck('dry-run', 'running'))],
+    [109, () => (setCheck('dry-run', 'passed'), setCheck('reviewer', 'running'))],
+    [110, () => (setCheck('reviewer', 'passed'), setCheck('canary', 'running'))],
+    [111, () => (setCheck('canary', 'passed'), setCheck('human', 'running'))],
     [
       SWARM_START,
       () => {
-        approvePlan('swarm', `роение «${SWARMING_APP}»`)
+        approvePlan('swarm', `роение «${SWARMING_APP}»`, [...cells.values()].filter((cell) => cell.app === SWARMING_APP))
         swarmMovers = [...cells.values()].filter((cell) => cell.app === SWARMING_APP).map((cell) => cell.id)
         setHive({ swarm: { app: SWARMING_APP, stage: 'migrating', progress: 0, cells: swarmMovers.length } })
         signal('swarm-started', { detail: SWARMING_APP, cause: `кворум собран, переезжают ${swarmMovers.length} экземпляров`, chain: 'swarm' })
@@ -563,7 +582,8 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
       if (Math.random() < 0.000001) return change(cell.id, { status: 'offline', load: 0, rps: 0 })
       if (Math.random() > 0.15) return
 
-      const queueDepth = clamp01((demand.get(cell.group) ?? 0.5) + between(-0.08, 0.08))
+      // Every cell of a service sees the same queue (1); cells differ only by their own threshold.
+      const queueDepth = demand.get(cell.group) ?? 0.5
       const threshold = cell.threshold ?? 0.5
       const active = queueDepth > threshold
       const load = active ? clamp01(0.45 + (queueDepth - threshold) * 1.4 + between(-0.05, 0.05)) : between(0.04, 0.25)
@@ -621,6 +641,7 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
       breakers: BREAKERS.map((breaker) => ({ ...breaker })),
       swarm: null,
     })
+    storageStory.reset()
     if (swarmed) {
       cells.forEach((cell) => change(cell.id, { app: assignApp() }))
       refreshApps()
@@ -687,5 +708,18 @@ export const startHiveSimulation = (count: number, onMessage: (message: HiveMess
     if (rising && level >= hive.threat) signal('alarm', { detail: String(level), cause, chain: 'guard' })
   }
 
-  return { snapshot, scenario: scenarioMessage, jump, guard, stop: () => clearInterval(timer) }
+  /**
+   * A person's decision (1.5). Approving the queen's plan passes the human check, and the script goes on
+   * to apply it. The script cannot branch, so a plan it has already written cannot be rejected: the answer
+   * says so. Storage changes waiting for a person are applied or rejected for real.
+   */
+  const decide = (subject: 'plan' | 'storage', id: string, decision: 'approve' | 'reject'): string | null => {
+    if (subject === 'storage') return storageStory.decide(id, decision) ? null : 'изменение уже не ждёт решения'
+    if (!hive.plan || hive.plan.id !== id || !hive.plan.checks.some((check) => check.key === 'human' && check.state === 'running')) return 'план уже не ждёт решения'
+    if (decision === 'reject') return 'в демо-сценарии этот план записан заранее, отклонить его нельзя'
+    setCheck('human', 'passed')
+    return null
+  }
+
+  return { snapshot, scenario: scenarioMessage, jump, guard, decide, stop: () => clearInterval(timer) }
 }

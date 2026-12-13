@@ -86,6 +86,14 @@ describe('plans', () => {
     expect(planRisk({ risk: 'B', ops: [op('add-index')] })).toBe('B')
   })
 
+  it('gives storage changes less autonomy the harder they are to undo (ADR-0009)', () => {
+    expect(planRisk({ risk: 'A', ops: [op('set-cache')] })).toBe('A')
+    expect(planRisk({ risk: 'A', ops: [op('add-index')] })).toBe('B')
+    expect(planRisk({ risk: 'A', ops: [op('revert-expand')] })).toBe('B')
+    expect(planRisk({ risk: 'A', ops: [op('partition-table')] })).toBe('C')
+    expect(planRisk({ risk: 'A', ops: [op('promote-jsonb-field')] })).toBe('C')
+  })
+
   it('treats every plan one class stricter while the queen forecasts badly', () => {
     expect(effectiveRisk({ risk: 'A', ops: [op('scale-instances')] }, 0.9, 0.8)).toBe('A')
     expect(effectiveRisk({ risk: 'A', ops: [op('scale-instances')] }, 0.6, 0.8)).toBe('B')
@@ -118,5 +126,14 @@ describe('hive.config.yaml', () => {
     expect(configProblems({ ...config, security: { ...config.security, tokens: { ...config.security.tokens, accessTtl: '60d' } } })).toEqual([
       'security.tokens.accessTtl must be shorter than refreshTtl',
     ])
+  })
+
+  it('wants a bot token for Telegram apps and one owner per publishable key', async () => {
+    const { parse } = await import('yaml')
+    const config = parse(readFileSync(join(import.meta.dirname, '..', '..', '..', 'hive.config.yaml'), 'utf8')) as HiveConfig
+    const { telegramBotTokenEnv: _, ...letok } = config.apps.letok
+    expect(configProblems({ ...config, apps: { ...config.apps, letok } })).toEqual(['apps.letok: a Telegram app needs telegramBotTokenEnv to check initData'])
+    const shared = { ...config.apps.mafia, publishableKeys: config.apps.letok.publishableKeys }
+    expect(configProblems({ ...config, apps: { ...config.apps, mafia: shared } })).toHaveLength(1)
   })
 })

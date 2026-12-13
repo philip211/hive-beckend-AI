@@ -1,0 +1,22 @@
+{
+  "name": "@hive/keeper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The keeper (slice 3): continuous WAL-G backups of the hive's Postgres, restic for the bus data and configuration, weekly restore drills, point-in-time copies.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/cell-kit": "*",
+    "@hive/contracts": "*",
+    "@nats-io/jetstream": "^3.5.0"
+  },
+  "exports": {
+    "./restore": "./src/restore.ts",
+    "./jobs": "./src/jobs.ts"
+  }
+}

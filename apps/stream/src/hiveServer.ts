@@ -2,10 +2,11 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { WebSocket, WebSocketServer } from 'ws'
-import { startHiveSimulation } from '@hive/simulation'
-import type { ControlCommand, HiveMessage } from '@hive/contracts'
+import { simulationSource, type HiveSourceFactory } from './source.ts'
+import type { AppsReport, CellEvent, ControlCommand, HiveMessage } from '@hive/contracts'
 import { createGuard, type Suspicion } from './guard.ts'
-import { checkMessage } from '@hive/contracts/validate'
+import { checkAppsReport, checkChangesReport, checkMessage } from '@hive/contracts/validate'
+import { buildReport, createRecorder, HOUR, type Recorder } from '@hive/analytics'
 
 export const STREAM_PATH = '/hive.stream'
 
@@ -13,7 +14,10 @@ export type HiveServerOptions = {
   port: number
   /** Interface to listen on. 127.0.0.1 by default, so the stream is not open to the network. */
   host?: string
+  /** Cells of the simulated hive; ignored with a live source. */
   cells?: number
+  /** Where the hive comes from: the scripted simulation by default, or the live bus (natsSource). */
+  source?: HiveSourceFactory
   /** Browser origins allowed to connect; empty means any. */
   allowedOrigins?: string[]
   /**
@@ -35,6 +39,15 @@ export type HiveServerOptions = {
   /** How often dead connections are swept, in ms. */
   heartbeatMs?: number
   log?: (line: string) => void
+  /** The hive's applications for GET /apps, read anew on every request; without it /apps answers 404. */
+  apps?: () => AppsReport
+  /**
+   * The «Что изменилось» recorder; a fresh one in memory by default. The live stream passes one whose
+   * store writes through to Postgres, so the history survives a restart.
+   */
+  recorder?: Recorder
+  /** Where the history lives and what waits to be written, for GET /health. */
+  history?: () => { store: 'postgres' | 'memory'; queued: number }
 }
 
 export type HiveServer = {
@@ -62,15 +75,60 @@ const MIN_JUMP_GAP_MS = 1000
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost'])
 
+/** A watched cell's new lines are gathered this long and sent as one message. */
+const FEED_FLUSH_MS = 100
+/** Requests one dashboard sees per second of a cell's feed; past this they are counted, not sent. */
+export const FEED_REQUESTS_PER_SECOND = 200
+
+/** The hive is sampled for «Что изменилось» this often. */
+const SAMPLE_MS = 5_000
+/** Longest period a dashboard may ask «Что изменилось» for: the minute rollups reach two days back. */
+export const MAX_CHANGES_HOURS = 24
+
+/** Hours asked for in /changes?hours=N, within 1 to 24; 6 when not said or unreadable. */
+export const changesHours = (url: string) => {
+  const hours = Number(new URL(url, 'http://hive').searchParams.get('hours') ?? 6)
+  return Number.isFinite(hours) ? Math.min(MAX_CHANGES_HOURS, Math.max(1, Math.round(hours))) : 6
+}
+
 /** A dashboard's frame, if it is a command this server understands. */
 export const parseCommand = (data: string): ControlCommand | null => {
   try {
-    const command = JSON.parse(data) as Partial<ControlCommand> | null
-    return command?.type === 'jump' && typeof command.at === 'number' && Number.isFinite(command.at) ? { type: 'jump', at: command.at } : null
+    const command = JSON.parse(data) as Record<string, unknown> | null
+    if (command?.type === 'jump') return typeof command.at === 'number' && Number.isFinite(command.at) ? { type: 'jump', at: command.at } : null
+    if (command?.type === 'watch') {
+      const { cellId } = command
+      if (cellId === null) return { type: 'watch', cellId: null }
+      return typeof cellId === 'string' && cellId.length > 0 && cellId.length <= 200 ? { type: 'watch', cellId } : null
+    }
+    if (command?.type === 'decide') {
+      const { subject, id, decision } = command
+      const valid =
+        (subject === 'plan' || subject === 'storage') &&
+        (decision === 'approve' || decision === 'reject') &&
+        typeof id === 'string' &&
+        id.length > 0 &&
+        id.length <= 200
+      return valid ? { type: 'decide', subject, id, decision } : null
+    }
+    if (command?.type === 'backup') {
+      const { action, target } = command
+      if (action !== 'backup' && action !== 'drill' && action !== 'copy' && action !== 'drop-copy') return null
+      if (target !== undefined && (typeof target !== 'number' || !Number.isFinite(target) || target < 0)) return null
+      return target === undefined ? { type: 'backup', action } : { type: 'backup', action, target }
+    }
+    return null
   } catch {
     return null
   }
 }
+
+/**
+ * The feed one dashboard watches. Lines wait in a queue until the next flush. Requests are the only
+ * lines that are sampled: past the per-second budget they are counted, and the dashboard prints the
+ * count; signals and decisions always go through.
+ */
+type Watch = { cellId: string; unwatch: () => void; queue: CellEvent[]; skipped: number; second: number; requests: number }
 
 /**
  * hive.stream over WebSocket. One simulated hive is shared by every dashboard: a new
@@ -97,12 +155,12 @@ export const createHiveServer = (options: HiveServerOptions): Promise<HiveServer
   const guard = createGuard({
     onChange: (level, cause) => {
       log(`guard: threat ${level}, ${cause}`)
-      simulation.guard(level, cause)
+      source.guard?.(level, cause)
     },
   })
   const underAttack = () => guard.level() >= 2
   const capacity = () => (underAttack() ? Math.floor(maxClients / 2) : maxClients)
-  const canJump = () => control && !underAttack()
+  const canJump = () => control && !underAttack() && !!source.jump
 
   const loopDelay = monitorEventLoopDelay({ resolution: 20 })
   loopDelay.enable()
@@ -110,12 +168,25 @@ export const createHiveServer = (options: HiveServerOptions): Promise<HiveServer
   const health = () => ({
     ok: true,
     clients: wss.clients.size,
-    cells,
+    // what the source shows now: the live hive's instances, or the simulation's cells
+    cells: source.snapshot().cells.length,
+    history: options.history?.() ?? { store: 'memory' as const, queued: 0 },
     threat: guard.level(),
     suspicious: guard.counts(),
     memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
     loopLagMs: Math.round(loopDelay.percentile(99) / 1e6),
   })
+
+  // «Что изменилось»: every group sampled every 5 s into minute and hour rollups, plus the hive's signals.
+  const recorder = options.recorder ?? createRecorder()
+
+  /** A dashboard on another port reads /changes too, if its origin is allowed. */
+  const corsHeaders = (request: IncomingMessage): Record<string, string> => {
+    const origin = request.headers.origin
+    if (!origin) return {}
+    if (allowedOrigins.length && !allowedOrigins.includes(origin)) return {}
+    return { 'access-control-allow-origin': allowedOrigins.length ? origin : '*', vary: 'Origin' }
+  }
 
   const http = createServer(
     // Slowloris: a handshake that never finishes its headers is cut after 10 s, checked every second.
@@ -124,6 +195,32 @@ export const createHiveServer = (options: HiveServerOptions): Promise<HiveServer
       if (request.url === '/health') {
         response.writeHead(200, { 'content-type': 'application/json' })
         response.end(JSON.stringify(health()))
+        return
+      }
+      if (request.method === 'GET' && request.url?.startsWith('/changes')) {
+        const report = buildReport(recorder, changesHours(request.url) * HOUR)
+        const problem = validate ? checkChangesReport(JSON.parse(JSON.stringify(report))) : null
+        if (problem) {
+          log(`changes report breaks its schema: ${problem}`)
+          response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', ...corsHeaders(request) })
+          response.end('report unavailable\n')
+          return
+        }
+        response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...corsHeaders(request) })
+        response.end(JSON.stringify(report))
+        return
+      }
+      if (request.method === 'GET' && request.url === '/apps' && options.apps) {
+        const report = options.apps()
+        const problem = validate ? checkAppsReport(JSON.parse(JSON.stringify(report))) : null
+        if (problem) {
+          log(`apps report breaks its schema: ${problem}`)
+          response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', ...corsHeaders(request) })
+          response.end('apps unavailable\n')
+          return
+        }
+        response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...corsHeaders(request) })
+        response.end(JSON.stringify(report))
         return
       }
       response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
@@ -192,14 +289,51 @@ export const createHiveServer = (options: HiveServerOptions): Promise<HiveServer
   let greeting: string | null = null
 
   const broadcast = (message: HiveMessage) => {
+    recorder.observe(message)
     greeting = null
     if (!wss.clients.size) return
     const data = encode(message)
     if (data) wss.clients.forEach((socket) => send(socket, data))
   }
 
-  const simulation = startHiveSimulation(cells, broadcast)
+  const source = (options.source ?? simulationSource(cells))(broadcast)
   let lastJump = -Infinity
+
+  const watches = new Map<WebSocket, Watch>()
+
+  const unwatch = (socket: WebSocket) => {
+    watches.get(socket)?.unwatch()
+    watches.delete(socket)
+  }
+
+  const watch = (socket: WebSocket, cellId: string | null) => {
+    if (watches.get(socket)?.cellId === cellId) return
+    unwatch(socket)
+    if (!cellId || !source.watch) return
+    const entry: Watch = { cellId, unwatch: () => {}, queue: [], skipped: 0, second: 0, requests: 0 }
+    watches.set(socket, entry)
+    entry.unwatch = source.watch(cellId, (events) => {
+      const second = Math.floor(Date.now() / 1000)
+      if (second !== entry.second) {
+        entry.second = second
+        entry.requests = 0
+      }
+      for (const event of events) {
+        if (event.kind === 'request' && ++entry.requests > FEED_REQUESTS_PER_SECOND) entry.skipped += 1
+        else entry.queue.push(event)
+      }
+    })
+  }
+
+  const flushFeeds = setInterval(() => {
+    watches.forEach((entry, socket) => {
+      if (!entry.queue.length && !entry.skipped) return
+      const data = encode({ type: 'cell-feed', cellId: entry.cellId, events: entry.queue, ...(entry.skipped ? { skipped: entry.skipped } : {}) })
+      entry.queue = []
+      entry.skipped = 0
+      if (data) send(socket, data)
+    })
+  }, FEED_FLUSH_MS)
 
   wss.on('connection', (socket, request) => {
     const address = addressOf(request)
@@ -218,7 +352,7 @@ export const createHiveServer = (options: HiveServerOptions): Promise<HiveServer
       if ((error as { code?: string }).code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') guard.note('oversize')
       else guard.note('junk')
     })
-    // The only thing a dashboard may send is a jump command, and only if control is on.
+    // A dashboard may ask to watch a cell's feed, and jump the scenario if control is on.
     socket.on('message', (data) => {
       if (closing) return
       const time = Date.now()
@@ -231,25 +365,44 @@ export const createHiveServer = (options: HiveServerOptions): Promise<HiveServer
         return
       }
       tokens -= 1
-      const command = control ? parseCommand(String(data)) : null
-      if (!command) {
+      const command = parseCommand(String(data))
+      if (!command || ((command.type === 'jump' || command.type === 'decide' || command.type === 'backup') && !control)) {
         guard.note('junk')
+        return
+      }
+      if (command.type === 'watch') {
+        watch(socket, command.cellId)
+        return
+      }
+      if (command.type === 'decide') {
+        // Under attack nobody decides from the door; the result reaches every dashboard in the next hive message.
+        if (underAttack() || !source.decide) return
+        const refused = source.decide(command.subject, command.id, command.decision, `консоль с ${addressOf(request)}`)
+        log(`decide ${command.subject} ${command.id}: ${command.decision}${refused ? ` refused: ${refused}` : ''}`)
+        return
+      }
+      if (command.type === 'backup') {
+        if (underAttack() || !source.backup) return
+        const refused = source.backup(command.action, command.target, `консоль с ${addressOf(request)}`)
+        log(`backup ${command.action}${refused ? ` refused: ${refused}` : ''}`)
         return
       }
       if (!canJump() || time - lastJump < MIN_JUMP_GAP_MS) return
       lastJump = time
       log(`jump to ${command.at.toFixed(1)} s`)
-      simulation.jump(command.at)
+      source.jump?.(command.at)
     })
     socket.on('close', () => {
+      unwatch(socket)
       const left = (perIp.get(address) ?? 1) - 1
       if (left > 0) perIp.set(address, left)
       else perIp.delete(address)
       if (wss.clients.size < 10) log(`dashboard left (${wss.clients.size} now)`)
     })
-    greeting ??= encode(simulation.snapshot())
+    greeting ??= encode(source.snapshot())
     if (greeting) send(socket, greeting)
-    const scenario = encode(simulation.scenario())
+    const position = source.scenario()
+    const scenario = position && encode(position)
     if (scenario) send(socket, scenario)
   })
 
@@ -271,16 +424,21 @@ export const createHiveServer = (options: HiveServerOptions): Promise<HiveServer
   }, heartbeatMs)
 
   // The guard calms down on its own clock, and the loop delay reads the last few seconds only.
-  const watch = setInterval(() => guard.tick(), 1000)
+  const guardClock = setInterval(() => guard.tick(), 1000)
+  const sampler = setInterval(() => recorder.sample(), SAMPLE_MS)
   const resetDelay = setInterval(() => loopDelay.reset(), 5000)
 
   const close = () =>
     new Promise<void>((resolve) => {
       clearInterval(sweep)
-      clearInterval(watch)
+      clearInterval(guardClock)
+      clearInterval(flushFeeds)
+      clearInterval(sampler)
+      watches.forEach((entry) => entry.unwatch())
+      watches.clear()
       clearInterval(resetDelay)
       loopDelay.disable()
-      simulation.stop()
+      source.stop()
       wss.clients.forEach((socket) => socket.terminate())
       wss.close(() => http.close(() => resolve()))
     })

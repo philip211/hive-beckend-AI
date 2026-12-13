@@ -1,10 +1,13 @@
 import { useEffect } from 'react'
+import { useConsole } from '../state/console'
 import { useHiveStore } from '../state/hiveStore'
-import { startHiveSimulation } from '@hive/simulation'
+import { createDerivedFeed, startHiveSimulation } from '@hive/simulation'
 import { isCompatible } from '@hive/contracts'
+import { createRecorder } from '@hive/analytics'
+import { setLocalRecorder } from './changes'
 import { parseMessage, streamUrl } from './protocol'
 
-const STREAM_URL = streamUrl(window.location.search, import.meta.env.VITE_HIVE_STREAM_URL as string | undefined, import.meta.env.DEV)
+export const STREAM_URL = streamUrl(window.location.search, import.meta.env.VITE_HIVE_STREAM_URL as string | undefined, import.meta.env.DEV)
 const MOCK_CELL_COUNT = 812
 const MAX_RETRY_DELAY_MS = 15_000
 
@@ -20,10 +23,39 @@ export const useHiveStream = () => {
     const url = STREAM_URL
     if (!url) {
       setConnection('mock')
-      const simulation = startHiveSimulation(MOCK_CELL_COUNT, applyMessage)
-      setControl((command) => simulation.jump(command.at))
+      // The same demo feed the server makes for a simulated hive, so the terminal works without a server.
+      const feed = createDerivedFeed('simulation')
+      // «Что изменилось» without a server: the same recorder hive.stream keeps, here in the browser.
+      const recorder = createRecorder()
+      setLocalRecorder(recorder)
+      const simulation = startHiveSimulation(MOCK_CELL_COUNT, (message) => {
+        feed.observe(message)
+        recorder.observe(message)
+        applyMessage(message)
+      })
+      const sampler = window.setInterval(() => recorder.sample(), 5_000)
+      let unwatch = () => {}
+      setControl((command) => {
+        if (command.type === 'jump') return simulation.jump(command.at)
+        if (command.type === 'decide') {
+          const refused = simulation.decide(command.subject, command.id, command.decision)
+          if (refused) useConsole.getState().notify({ tone: 'warn', text: `Не получилось: ${refused}` })
+          return
+        }
+        if (command.type === 'backup') {
+          useConsole.getState().notify({ tone: 'warn', text: 'Демо: у демо-улья нет хранителя бэкапов. В своём улье здесь начнётся работа.' })
+          return
+        }
+        unwatch()
+        unwatch = () => {}
+        const { cellId } = command
+        if (cellId) unwatch = feed.watch(cellId, (events) => applyMessage({ type: 'cell-feed', cellId, events }))
+      })
       return () => {
         setControl(null)
+        unwatch()
+        window.clearInterval(sampler)
+        setLocalRecorder(null)
         simulation.stop()
       }
     }

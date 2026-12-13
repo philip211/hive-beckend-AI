@@ -149,4 +149,61 @@ describe('hive simulation', () => {
     expect(hive?.swarm).toBeNull()
     expect(hive?.apps.reduce((sum, app) => sum + app.instances, 0)).toBe(240)
   })
+
+  it('plays storage evolution: the hive applies the cache and the index, and a class C change waits for a person', () => {
+    const at = (ms: number) => {
+      const simulation = startHiveSimulation(240, () => {})
+      vi.advanceTimersByTime(ms)
+      simulation.stop()
+      return simulation.snapshot().hive?.storage ?? []
+    }
+    expect(at(10_000)).toEqual([])
+
+    const midway = at(55_000)
+    expect(midway.map((change) => [change.rule, change.status])).toEqual([
+      ['index', 'applied'],
+      ['cache', 'applied'],
+    ])
+    const index = midway[0]
+    expect(index.forecast[0]).toMatchObject({ metric: 'statement_mean_ms', from: 380, to: 12, source: 'replay' })
+    expect(index.measured?.[0]).toEqual({ metric: 'statement_mean_ms', value: 13.1 })
+
+    const late = at(100_000)
+    expect(late.map((change) => [change.rule, change.risk, change.status])).toEqual([
+      ['partition', 'C', 'waiting'],
+      ['jsonb', 'C', 'waiting'],
+      ['index', 'B', 'applied'],
+      ['cache', 'A', 'applied'],
+    ])
+    expect(late[0].checks.at(-1)).toEqual({ key: 'human', state: 'running' })
+  })
+
+  it('applies or rejects a storage change a person decides, once', () => {
+    const simulation = startHiveSimulation(240, () => {})
+    vi.advanceTimersByTime(100_000)
+    const [partition, jsonb] = simulation.snapshot().hive?.storage ?? []
+    expect(simulation.decide('storage', partition.id, 'approve')).toBeNull()
+    expect(simulation.decide('storage', jsonb.id, 'reject')).toBeNull()
+    expect(simulation.decide('storage', partition.id, 'reject')).toBe('изменение уже не ждёт решения')
+    const decided = simulation.snapshot().hive?.storage ?? []
+    simulation.stop()
+    expect(decided.find((change) => change.id === partition.id)).toMatchObject({ status: 'applied', checks: expect.arrayContaining([{ key: 'human', state: 'passed' }]) })
+    expect(decided.find((change) => change.id === jsonb.id)).toMatchObject({ status: 'rejected', checks: expect.arrayContaining([{ key: 'human', state: 'failed' }]) })
+    expect(decided.find((change) => change.id === jsonb.id)?.decidedAt).toEqual(expect.any(Number))
+  })
+
+  it('lets a person approve the waiting plan, and says why the scripted one cannot be rejected', () => {
+    const simulation = startHiveSimulation(240, () => {})
+    vi.advanceTimersByTime(112_000)
+    const plan = simulation.snapshot().hive?.plan
+    expect(plan?.checks.find((check) => check.key === 'human')?.state).toBe('running')
+    if (!plan) return
+    expect(simulation.decide('plan', 'some-other-plan', 'approve')).toBe('план уже не ждёт решения')
+    expect(simulation.decide('plan', plan.id, 'reject')).toMatch(/отклонить его нельзя/)
+    expect(simulation.decide('plan', plan.id, 'approve')).toBeNull()
+    expect(simulation.snapshot().hive?.plan?.checks.find((check) => check.key === 'human')?.state).toBe('passed')
+    expect(simulation.decide('plan', plan.id, 'approve')).toBe('план уже не ждёт решения')
+    simulation.stop()
+  })
 })
+

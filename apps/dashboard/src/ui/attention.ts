@@ -1,11 +1,12 @@
 import type { HiveCell, HiveState } from '@hive/contracts'
 import { plural } from './format'
 import { LADDER_LABEL, THREAT_LABEL } from './labels'
+import { waitingStorage } from './storage'
 
 export type AttentionTone = 'ember' | 'honey' | 'frost' | 'dusk' | 'slate'
 
-/** Where an item leads: a mechanism that explains it, a group, or one cell. */
-export type AttentionTarget = { mechanism: number } | { group: string } | { cellId: string }
+/** Where an item leads: a mechanism that explains it, a group, one cell, or the storage evolution. */
+export type AttentionTarget = { mechanism: number } | { group: string } | { cellId: string } | { storage: true }
 
 export type AttentionItem = { key: string; tone: AttentionTone; title: string; detail: string; target: AttentionTarget }
 
@@ -79,7 +80,8 @@ export const attentionItems = (hive: HiveState, cells: HiveCell[]): AttentionIte
       key: 'tremble',
       tone: 'honey',
       title: `Тремор: ${trembling.length} ${plural(trembling.length, CELLS)}`,
-      detail: 'Затор на передаче, на приём переводятся экземпляры',
+      // The fact only: whether the hive moves instances to help depends on regulation being on.
+      detail: 'Затор на передаче: ожидание выше нормы, сота подала сигнал тремора',
       target: { mechanism: 3 },
     })
   }
@@ -122,12 +124,37 @@ export const attentionItems = (hive: HiveState, cells: HiveCell[]): AttentionIte
 
   if (hive.plan?.status === 'voting') {
     const passed = hive.plan.checks.filter((check) => check.state === 'passed').length
-    items.push({
+    const awaiting = hive.plan.checks.some((check) => check.key === 'human' && check.state === 'running')
+    // A class C plan the machines have passed waits for a person: that is a request, not news.
+    if (awaiting) {
+      items.push({
+        key: 'plan',
+        tone: 'honey',
+        title: 'Матка ждёт подтверждения',
+        detail: `«${hive.plan.title}»: машинные проверки пройдены, решение за человеком`,
+        target: { mechanism: 5 },
+      })
+    } else items.push({
       key: 'plan',
       tone: 'frost',
       title: `План матки: ${hive.plan.title}`,
       detail: `Кворум ${passed} из ${hive.plan.checks.length} проверок`,
       target: { mechanism: 5 },
+    })
+  }
+
+  // Storage evolution (ADR-0009): a change the machines have checked and only a person may apply.
+  const waiting = waitingStorage(hive.storage)
+  if (waiting.length) {
+    items.push({
+      key: 'storage',
+      tone: 'honey',
+      title: waiting.length === 1 ? 'Хранилище ждёт решения' : `Хранилище: ${waiting.length} ${plural(waiting.length, ['изменение ждёт', 'изменения ждут', 'изменений ждут'])} решения`,
+      detail:
+        waiting.length === 1
+          ? `«${waiting[0].title}»: проверки пройдены, откатить трудно, поэтому решает человек`
+          : waiting.map((change) => change.title).join('; '),
+      target: { storage: true },
     })
   }
 

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useReducedMotion } from './useReducedMotion'
 
-/** A number that glides to its new value instead of jumping, so live figures stay readable. */
-export const useAnimatedNumber = (value: number, duration = 600) => {
+/**
+ * A number that rolls to its new value instead of jumping, so live figures stay readable. 300 ms: done well
+ * before the next display tick (DISPLAY_MS), so the figure rests between changes instead of always moving.
+ */
+export const useAnimatedNumber = (value: number, duration = 300) => {
   const reducedMotion = useReducedMotion()
   const [display, setDisplay] = useState(value)
   const from = useRef(value)
@@ -29,6 +32,28 @@ export const useAnimatedNumber = (value: number, duration = 600) => {
   }, [value, duration, reducedMotion])
 
   return display
+}
+
+/**
+ * Keeps a closing thing on screen for its exit animation: `mounted` stays true for `exitMs` after `open`
+ * turns false, with `leaving` set, so the CSS can play it out instead of the element vanishing mid-frame.
+ */
+export const usePresence = (open: boolean, exitMs = 170) => {
+  const reducedMotion = useReducedMotion()
+  const [mounted, setMounted] = useState(open)
+  useEffect(() => {
+    if (open) {
+      setMounted(true)
+      return
+    }
+    if (reducedMotion) {
+      setMounted(false)
+      return
+    }
+    const timer = window.setTimeout(() => setMounted(false), exitMs)
+    return () => window.clearTimeout(timer)
+  }, [open, exitMs, reducedMotion])
+  return { mounted: open || mounted, leaving: !open && mounted }
 }
 
 /** Current time, refreshed every `intervalMs`, for "12 s ago" labels. */

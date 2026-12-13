@@ -1,0 +1,762 @@
+{
+  "files": 9,
+  "collections": [
+    {
+      "name": "comments",
+      "clients": [
+        "hive"
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "recipeId",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "authorId",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "text",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "createdAt",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "recipeId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "filter",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "createdAt",
+          "type": {
+            "kind": "unknown"
+          },
+          "use": "order",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "recipeId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 9
+          }
+        },
+        {
+          "name": "authorId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 9
+          }
+        },
+        {
+          "name": "text",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 9
+          }
+        },
+        {
+          "name": "createdAt",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 9
+          }
+        }
+      ],
+      "reads": [
+        {
+          "filters": [
+            {
+              "field": "recipeId",
+              "owner": false
+            }
+          ],
+          "order": {
+            "field": "createdAt",
+            "descending": false
+          },
+          "live": true,
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 8
+          }
+        }
+      ],
+      "writes": [
+        {
+          "kind": "insert",
+          "fields": [
+            "recipeId",
+            "authorId",
+            "text",
+            "createdAt"
+          ],
+          "owner": [
+            "authorId"
+          ],
+          "source": {
+            "file": "src/components/Comments.tsx",
+            "line": 9
+          }
+        }
+      ],
+      "channels": []
+    },
+    {
+      "name": "favorites",
+      "clients": [
+        "hive"
+      ],
+      "fields": [
+        {
+          "name": "userId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "filter",
+          "source": {
+            "file": "src/components/Favorites.tsx",
+            "line": 7
+          }
+        },
+        {
+          "name": "userId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/components/Favorites.tsx",
+            "line": 9
+          }
+        },
+        {
+          "name": "recipeId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/components/Favorites.tsx",
+            "line": 9
+          }
+        },
+        {
+          "name": "userId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "filter",
+          "source": {
+            "file": "src/components/Favorites.tsx",
+            "line": 10
+          }
+        },
+        {
+          "name": "recipeId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "filter",
+          "source": {
+            "file": "src/components/Favorites.tsx",
+            "line": 10
+          }
+        }
+      ],
+      "reads": [
+        {
+          "filters": [
+            {
+              "field": "userId",
+              "owner": true
+            }
+          ],
+          "live": true,
+          "source": {
+            "file": "src/components/Favorites.tsx",
+            "line": 7
+          }
+        }
+      ],
+      "writes": [
+        {
+          "kind": "insert",
+          "fields": [
+            "userId",
+            "recipeId"
+          ],
+          "owner": [
+            "userId"
+          ],
+          "source": {
+            "file": "src/components/Favorites.tsx",
+            "line": 9
+          }
+        },
+        {
+          "kind": "delete",
+          "fields": [],
+          "owner": [],
+          "source": {
+            "file": "src/components/Favorites.tsx",
+            "line": 10
+          }
+        }
+      ],
+      "channels": []
+    },
+    {
+      "name": "recipes",
+      "clients": [
+        "hive"
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 3
+          }
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 3
+          }
+        },
+        {
+          "name": "ingredients",
+          "type": {
+            "kind": "json",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 5
+          }
+        },
+        {
+          "name": "authorId",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 5
+          }
+        },
+        {
+          "name": "createdAt",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 6
+          }
+        },
+        {
+          "name": "cookMinutes",
+          "type": {
+            "kind": "number",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 6
+          }
+        },
+        {
+          "name": "rating",
+          "type": {
+            "kind": "number",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 7
+          }
+        },
+        {
+          "name": "photoUrl",
+          "type": {
+            "kind": "text",
+            "optional": true
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "difficulty",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "easy",
+              "medium",
+              "hard"
+            ],
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "createdAt",
+          "type": {
+            "kind": "unknown"
+          },
+          "use": "order",
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 8
+          }
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/pages/NewRecipe.tsx",
+            "line": 13
+          }
+        },
+        {
+          "name": "ingredients",
+          "type": {
+            "kind": "json"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/pages/NewRecipe.tsx",
+            "line": 14
+          }
+        },
+        {
+          "name": "authorId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/pages/NewRecipe.tsx",
+            "line": 15
+          }
+        },
+        {
+          "name": "createdAt",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/pages/NewRecipe.tsx",
+            "line": 16
+          }
+        },
+        {
+          "name": "cookMinutes",
+          "type": {
+            "kind": "number"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/pages/NewRecipe.tsx",
+            "line": 17
+          }
+        },
+        {
+          "name": "rating",
+          "type": {
+            "kind": "number"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/pages/NewRecipe.tsx",
+            "line": 18
+          }
+        },
+        {
+          "name": "photoUrl",
+          "type": {
+            "kind": "json",
+            "optional": true
+          },
+          "use": "write",
+          "source": {
+            "file": "src/pages/NewRecipe.tsx",
+            "line": 19
+          }
+        },
+        {
+          "name": "difficulty",
+          "type": {
+            "kind": "text"
+          },
+          "use": "write",
+          "source": {
+            "file": "src/pages/NewRecipe.tsx",
+            "line": 20
+          }
+        },
+        {
+          "name": "id",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 3
+          }
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 3
+          }
+        },
+        {
+          "name": "ingredients",
+          "type": {
+            "kind": "json",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 6
+          }
+        },
+        {
+          "name": "authorId",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 5
+          }
+        },
+        {
+          "name": "createdAt",
+          "type": {
+            "kind": "text",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 6
+          }
+        },
+        {
+          "name": "cookMinutes",
+          "type": {
+            "kind": "number",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 6
+          }
+        },
+        {
+          "name": "rating",
+          "type": {
+            "kind": "number",
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 6
+          }
+        },
+        {
+          "name": "photoUrl",
+          "type": {
+            "kind": "text",
+            "optional": true
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 6
+          }
+        },
+        {
+          "name": "difficulty",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "easy",
+              "medium",
+              "hard"
+            ],
+            "optional": false
+          },
+          "use": "type",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 7
+          }
+        },
+        {
+          "name": "authorId",
+          "type": {
+            "kind": "text"
+          },
+          "use": "filter",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 9
+          }
+        },
+        {
+          "name": "createdAt",
+          "type": {
+            "kind": "unknown"
+          },
+          "use": "order",
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 9
+          }
+        }
+      ],
+      "reads": [
+        {
+          "filters": [],
+          "order": {
+            "field": "createdAt",
+            "descending": true
+          },
+          "live": true,
+          "source": {
+            "file": "src/pages/Feed.tsx",
+            "line": 8
+          }
+        },
+        {
+          "filters": [
+            {
+              "field": "authorId",
+              "owner": false
+            }
+          ],
+          "order": {
+            "field": "createdAt",
+            "descending": true
+          },
+          "live": false,
+          "source": {
+            "file": "src/pages/RecipeFeed.tsx",
+            "line": 9
+          }
+        }
+      ],
+      "writes": [
+        {
+          "kind": "insert",
+          "fields": [
+            "title",
+            "ingredients",
+            "authorId",
+            "createdAt",
+            "cookMinutes",
+            "rating",
+            "photoUrl",
+            "difficulty"
+          ],
+          "owner": [
+            "authorId"
+          ],
+          "source": {
+            "file": "src/pages/NewRecipe.tsx",
+            "line": 12
+          }
+        }
+      ],
+      "channels": []
+    }
+  ],
+  "buckets": [
+    {
+      "name": "recipe-photos",
+      "imagesOnly": true,
+      "source": {
+        "file": "src/pages/NewRecipe.tsx",
+        "line": 11
+      }
+    }
+  ],
+  "auth": [
+    {
+      "method": "signIn",
+      "fields": [
+        "email",
+        "password"
+      ],
+      "source": {
+        "file": "src/pages/Login.tsx",
+        "line": 12
+      }
+    },
+    {
+      "method": "signUp",
+      "fields": [
+        "email",
+        "password",
+        "name"
+      ],
+      "source": {
+        "file": "src/pages/Login.tsx",
+        "line": 13
+      }
+    }
+  ],
+  "calls": [
+    {
+      "name": "recipes.suggest",
+      "args": [
+        "ingredients",
+        "limit"
+      ],
+      "source": {
+        "file": "src/pages/Suggest.tsx",
+        "line": 4
+      }
+    }
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "url": "/api/search?q={encodeURIComponent(query)}",
+      "fields": [],
+      "source": {
+        "file": "src/pages/Suggest.tsx",
+        "line": 7
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/reports",
+      "fields": [
+        "recipeId",
+        "reason"
+      ],
+      "source": {
+        "file": "src/pages/Suggest.tsx",
+        "line": 12
+      }
+    }
+  ]
+}

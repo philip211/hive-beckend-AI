@@ -1,8 +1,10 @@
+import { EventEmitter } from 'node:events'
 import { compileCheck } from '@hive/contracts/validate'
-import { CellVitals } from '@hive/contracts'
+import { CellVitals, vitalsLoad } from '@hive/contracts'
 import { describe, expect, it } from 'vitest'
 import { decide } from './bus.ts'
 import { createCell } from './cell.ts'
+import { createPool } from './db.ts'
 import { createLog } from './log.ts'
 import { createMetrics } from './metrics.ts'
 import { cellPrincipal, durableName, natsPermissions, natsUserBlock, postgresGrants, postgresSetup } from './permissions.ts'
@@ -29,9 +31,20 @@ describe('decide', () => {
   })
 })
 
+describe('the database pool', () => {
+  it('hears a connection the pooler drops, so it fails a query instead of ending the process', async () => {
+    const pool = createPool('postgres://nobody@127.0.0.1:1/none')
+    expect(() => pool.emit('error', new Error('Connection terminated unexpectedly'))).not.toThrow()
+    const client = new EventEmitter()
+    pool.emit('connect', client)
+    expect(() => client.emit('error', new Error('query_wait_timeout'))).not.toThrow()
+    await pool.end()
+  })
+})
+
 describe('vitals', () => {
   it('reports load, latency percentiles and errors of the window, then starts a new one', async () => {
-    const vitals = createVitals({ cellId: 'letok.receipts.v1', instance: '7f3a', capacity: 10 })
+    const vitals = createVitals({ cellId: 'letok.receipts.v1', instance: '7f3a', capacity: 10, now: Date.UTC(2026, 11, 8) - 5_000 })
     for (let index = 1; index <= 100; index += 1) vitals.record(index, index % 10 !== 0)
     vitals.set({ queueDepth: 4, handoffWaitMs: 120 })
     const finish = vitals.begin()
@@ -39,11 +52,32 @@ describe('vitals', () => {
     expect(checkVitals(report)).toBeNull()
     expect(report).toMatchObject({ load: { inFlight: 1, capacity: 10 }, queueDepth: 4, handoffWaitMs: 120, errorRate: 0.1, eventLoopLagMs: 12.3, deniedActions: 0 })
     expect(report.latencyMs).toEqual({ p50: 51, p95: 96, p99: 100 })
+    // the window: 100 operations in 5 s that took 5050 ms together
+    expect(report).toMatchObject({ windowMs: 5_000, operations: 100, busyMs: 5_050 })
     finish(true)
     vitals.denied()
     const next = vitals.report({ state: 'active', eventLoopLagMs: 0 })
-    expect(next).toMatchObject({ load: { inFlight: 0 }, errorRate: 0, deniedActions: 1 })
+    expect(next).toMatchObject({ load: { inFlight: 0 }, errorRate: 0, deniedActions: 1, operations: 1 })
     expect(next.latencyMs.p99).toBeGreaterThanOrEqual(0)
+    // a cell that never read the bus says nothing about consumers
+    expect(next).not.toHaveProperty('backlog')
+  })
+
+  it('counts a bus consumer against one event at a time, with the backlog waiting for it', async () => {
+    const vitals = createVitals({ cellId: 'letok.receipts.v1', instance: '7f3a', capacity: 100, now: 0 })
+    vitals.backlog('orders-created', 4_000)
+    const done = vitals.consumed()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    done(true)
+    const report = vitals.report({ state: 'active', eventLoopLagMs: 0, now: 1_000 })
+    expect(checkVitals(report)).toBeNull()
+    expect(report.backlog).toBe(4_000)
+    expect(report.consumerBusyMs).toBeGreaterThanOrEqual(25)
+    // the consumer's share of the window is the load: against the cell's capacity of 100 the same
+    // busy time would read a hundred times lighter, whatever the timer took on this machine
+    const consumerShare = Math.min(1, report.consumerBusyMs! / report.windowMs!)
+    expect(vitalsLoad(report)).toBeCloseTo(consumerShare, 6)
+    expect(report.busyMs! / (report.windowMs! * 100)).toBeCloseTo(consumerShare / 100, 6)
   })
 })
 

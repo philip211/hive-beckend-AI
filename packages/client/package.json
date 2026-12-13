@@ -1,0 +1,17 @@
+{
+  "name": "@hive/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The client SDK: the handshake, then data, live queries, sign-in and server functions; retries and tokens kept fresh. Browser and Node alike.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/contracts": "*"
+  }
+}

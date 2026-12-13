@@ -26,6 +26,9 @@ export type CellRole = Static<typeof CellRole>
 export const CellClass = Type.Enum(['core', 'mantle', 'system'])
 export type CellClass = Static<typeof CellClass>
 
+/** A GET route as a cell names it: plain segments and :parameters. */
+const PRESSURE_ROUTE = '^GET /(?:(?:[A-Za-z0-9_.-]+|:[a-z][A-Za-z0-9_]*)(?:/(?:[A-Za-z0-9_.-]+|:[a-z][A-Za-z0-9_]*))*)?$'
+
 export const CellManifest = Type.Object(
   {
     apiVersion: Type.Literal('hive/v1'),
@@ -55,6 +58,13 @@ export const CellManifest = Type.Object(
       ),
     ),
     consumes: Type.Array(Type.Object({ subject: Type.String({ minLength: 1 }), schema: Type.String({ minLength: 1 }) }, { additionalProperties: false })),
+    /**
+     * Server functions the cell answers (`hive.call('<cell>.<name>', args)` from a frontend): the entrance
+     * asks over the bus, on hive.call.<app>.<cell>.<name>, and NATS lets the cell hear only these.
+     */
+    calls: Type.Optional(
+      Type.Array(Type.Object({ name: Type.String({ pattern: '^[a-z][a-zA-Z0-9_-]{0,40}$' }), summary: Type.String({ minLength: 1, maxLength: 200 }) }, { additionalProperties: false }), { maxItems: 64 }),
+    ),
     emits: Type.Array(Type.Object({ subject: Type.String({ minLength: 1 }), schema: Type.String({ minLength: 1 }) }, { additionalProperties: false })),
     data: Type.Object(
       {
@@ -80,6 +90,26 @@ export const CellManifest = Type.Object(
     threshold: Type.Object({ min: Type.Number({ minimum: 0, maximum: 1 }), max: Type.Number({ minimum: 0, maximum: 1 }) }, { additionalProperties: false }),
     /** AI cells only: a budget is mandatory. */
     budget: Type.Optional(Type.Object({ aiTokensPerDay: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
+    /**
+     * What the cell lets the hive do when it is pressed (protocol 1.14): GET routes whose answers may
+     * be up to ttlSeconds old. While the cell's project is on the homeostasis ladder's cache step or
+     * higher, its front answers them from a cache. Only the cell's author knows which answers may be
+     * stale, so the hive caches nothing the cell has not named here.
+     */
+    pressure: Type.Optional(
+      Type.Object(
+        {
+          cache: Type.Array(
+            Type.Object(
+              { route: Type.String({ pattern: PRESSURE_ROUTE }), ttlSeconds: Type.Integer({ minimum: 1, maximum: 300 }) },
+              { additionalProperties: false },
+            ),
+            { maxItems: 32 },
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
   },
   { additionalProperties: false, $id: 'hive/v1/Cell' },
 )

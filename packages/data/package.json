@@ -1,0 +1,15 @@
+{
+  "name": "@hive/data",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The data capability's core (slice 4): tables from an app's declared collections, requests compiled into SQL, the access rules enforced. Pure: no database here.",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/contracts": "*"
+  }
+}

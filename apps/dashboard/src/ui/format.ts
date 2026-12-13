@@ -4,6 +4,9 @@ export const formatInteger = (value: number) => integer.format(Math.round(value)
 
 export const formatPercent = (share: number) => `${Math.round(share * 100)}%`
 
+/** For small promises such as an error rate of 0.001: «0,1%», not «0%». */
+export const formatFinePercent = (share: number) => `${(share * 100).toLocaleString('ru-RU', { maximumFractionDigits: 2 })}%`
+
 export const formatClock = (timestamp: number) =>
   new Date(timestamp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
@@ -25,4 +28,17 @@ export const plural = (count: number, [one, few, many]: [string, string, string]
   if (units === 1) return one
   if (units >= 2 && units <= 4) return few
   return many
+}
+
+const SIZE_UNITS = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ']
+
+/** «137 МБ», «1,4 ГБ»: one decimal below ten, none above. */
+export const formatBytes = (bytes: number) => {
+  let value = Math.max(0, bytes)
+  let unit = 0
+  while (value >= 1024 && unit < SIZE_UNITS.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${value.toLocaleString('ru-RU', { maximumFractionDigits: value < 10 && unit > 0 ? 1 : 0 })} ${SIZE_UNITS[unit]}`
 }

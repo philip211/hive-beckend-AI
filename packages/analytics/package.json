@@ -1,0 +1,15 @@
+{
+  "name": "@hive/analytics",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "«Что изменилось»: minute and hour rollups of every group, its norm from its own history, and the deviations and events of a period.",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/contracts": "*"
+  }
+}

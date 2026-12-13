@@ -4,12 +4,15 @@
   "private": true,
   "type": "module",
   "description": "The scripted demo hive: the dashboard runs it in the browser, the stream server runs it for every dashboard.",
-  "exports": { ".": "./src/hiveSimulation.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },
   "dependencies": {
-    "@hive/contracts": "*"
+    "@hive/contracts": "*",
+    "@hive/storage": "*"
   }
 }

@@ -1,6 +1,6 @@
 import type { Definition, HiveEvent } from '@hive/contracts'
 import type { Static, TObject } from 'typebox'
-import type { Pool, PoolClient } from './db.ts'
+import { release, type Pool, type PoolClient } from './db.ts'
 import type { Log } from './log.ts'
 import type { Metrics } from './metrics.ts'
 
@@ -59,6 +59,7 @@ type Row = { event_id: string; topic: string; envelope: HiveEvent }
  */
 export const relayBatch = async (pool: Pool, publish: Publish, batchSize = 100) => {
   const client = await pool.connect()
+  let failed = false
   try {
     await client.query('BEGIN')
     const { rows } = await client.query<Row>(
@@ -81,10 +82,11 @@ export const relayBatch = async (pool: Pool, publish: Publish, batchSize = 100) 
     await client.query('COMMIT')
     return { sent: sent.length, failure, full: rows.length === batchSize }
   } catch (error) {
+    failed = true
     await client.query('ROLLBACK').catch(() => undefined)
     throw error
   } finally {
-    client.release()
+    release(client, failed)
   }
 }
 

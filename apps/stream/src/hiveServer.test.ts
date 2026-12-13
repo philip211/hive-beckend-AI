@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { PROTOCOL_VERSION } from '@hive/contracts'
 import type { HiveMessage } from '@hive/contracts'
-import { createHiveServer, parseCommand, STREAM_PATH, type HiveServer } from './hiveServer.ts'
+import { changesHours, createHiveServer, parseCommand, STREAM_PATH, type HiveServer } from './hiveServer.ts'
 
 let server: HiveServer | null = null
 
@@ -119,13 +119,87 @@ describe('hive.stream server', () => {
   })
 })
 
+describe('the feed of a watched cell', () => {
+  it('sends the backlog and then new lines of the one cell a dashboard watches, as demo lines', async () => {
+    server = await createHiveServer({ port: 0, cells: 60, control: false })
+    const url = `ws://127.0.0.1:${server.port}${STREAM_PATH}`
+    const feeds = await new Promise<Extract<HiveMessage, { type: 'cell-feed' }>[]>((resolve, reject) => {
+      const socket = new WebSocket(url)
+      const got: Extract<HiveMessage, { type: 'cell-feed' }>[] = []
+      socket.on('message', (data) => {
+        const frame = JSON.parse(String(data)) as HiveMessage
+        if (frame.type === 'snapshot') socket.send(JSON.stringify({ type: 'watch', cellId: frame.cells[0].id }))
+        if (frame.type !== 'cell-feed') return
+        got.push(frame)
+        socket.close()
+        resolve(got)
+      })
+      socket.on('error', reject)
+    })
+    const [feed] = feeds
+    expect(feed.events.length).toBeGreaterThan(0)
+    expect(feed.events[0]).toMatchObject({ kind: 'vitals', origin: 'simulation' })
+    expect(feed.events[0].summary).toMatch(/^нагрузка \d+%/)
+    expect(server.rejected()).toBe(0)
+  })
+})
+
+describe('«Что изменилось»', () => {
+  it('serves the report for the period asked, to an allowed origin only', async () => {
+    server = await createHiveServer({ port: 0, cells: 60, allowedOrigins: ['http://localhost:5188'] })
+    const base = `http://127.0.0.1:${server.port}`
+    const allowed = await fetch(`${base}/changes?hours=1`, { headers: { origin: 'http://localhost:5188' } })
+    expect(allowed.status).toBe(200)
+    expect(allowed.headers.get('access-control-allow-origin')).toBe('http://localhost:5188')
+    const report = (await allowed.json()) as { windowMs: number; items: unknown[]; baseline: unknown }
+    expect(report).toMatchObject({ windowMs: 3_600_000, baseline: null })
+    const other = await fetch(`${base}/changes`, { headers: { origin: 'https://evil.example' } })
+    expect(other.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it('reads the period within 1 to 24 hours', () => {
+    expect(changesHours('/changes')).toBe(6)
+    expect(changesHours('/changes?hours=1')).toBe(1)
+    expect(changesHours('/changes?hours=999')).toBe(24)
+    expect(changesHours('/changes?hours=0')).toBe(1)
+    expect(changesHours('/changes?hours=abc')).toBe(6)
+  })
+})
+
 describe('parseCommand', () => {
+  it('reads a watch of one cell or of none', () => {
+    expect(parseCommand(JSON.stringify({ type: 'watch', cellId: 'cell-1' }))).toEqual({ type: 'watch', cellId: 'cell-1' })
+    expect(parseCommand(JSON.stringify({ type: 'watch', cellId: null }))).toEqual({ type: 'watch', cellId: null })
+    expect(parseCommand(JSON.stringify({ type: 'watch', cellId: '' }))).toBeNull()
+    expect(parseCommand(JSON.stringify({ type: 'watch', cellId: 'x'.repeat(201) }))).toBeNull()
+    expect(parseCommand(JSON.stringify({ type: 'watch' }))).toBeNull()
+  })
+
   it('accepts only a well-formed jump', () => {
     expect(parseCommand(JSON.stringify({ type: 'jump', at: 42 }))).toEqual({ type: 'jump', at: 42 })
     expect(parseCommand(JSON.stringify({ type: 'jump', at: '42' }))).toBeNull()
     expect(parseCommand(JSON.stringify({ type: 'reset' }))).toBeNull()
     expect(parseCommand('{"type":"jump","at":1e999}')).toBeNull()
     expect(parseCommand('nope')).toBeNull()
+  })
+
+  it('accepts only a well-formed backup request', () => {
+    expect(parseCommand(JSON.stringify({ type: 'backup', action: 'drill' }))).toEqual({ type: 'backup', action: 'drill' })
+    expect(parseCommand(JSON.stringify({ type: 'backup', action: 'copy', target: 1_765_000_000_000 }))).toEqual({ type: 'backup', action: 'copy', target: 1_765_000_000_000 })
+    expect(parseCommand(JSON.stringify({ type: 'backup', action: 'replace' }))).toBeNull()
+    expect(parseCommand(JSON.stringify({ type: 'backup', action: 'copy', target: 'yesterday' }))).toBeNull()
+    expect(parseCommand(JSON.stringify({ type: 'backup', action: 'copy', target: -1 }))).toBeNull()
+  })
+
+  it('accepts only a well-formed decision', () => {
+    const decide = { type: 'decide', subject: 'storage', id: 'change-1', decision: 'approve' }
+    expect(parseCommand(JSON.stringify(decide))).toEqual(decide)
+    expect(parseCommand(JSON.stringify({ ...decide, subject: 'plan', decision: 'reject' }))).toEqual({ ...decide, subject: 'plan', decision: 'reject' })
+    expect(parseCommand(JSON.stringify({ ...decide, subject: 'cells' }))).toBeNull()
+    expect(parseCommand(JSON.stringify({ ...decide, decision: 'maybe' }))).toBeNull()
+    expect(parseCommand(JSON.stringify({ ...decide, id: '' }))).toBeNull()
+    // A fresh command is built from the known fields: anything else never reaches the source.
+    expect(parseCommand(JSON.stringify({ ...decide, extra: true }))).toEqual(decide)
   })
 
   it('survives a frame over the limit: only that connection closes', async () => {

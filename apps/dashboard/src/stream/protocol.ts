@@ -47,6 +47,15 @@ export const parseMessage = (data: unknown): HiveMessage | null => {
         Array.isArray(message.scenario.chapters)
         ? (message as HiveMessage)
         : null
+    case 'cell-feed':
+      return typeof message.cellId === 'string' &&
+        Array.isArray(message.events) &&
+        message.events.every(
+          (event) => isObject(event) && typeof event.id === 'string' && typeof event.at === 'number' && typeof event.kind === 'string' && typeof event.summary === 'string',
+        ) &&
+        (message.skipped === undefined || typeof message.skipped === 'number')
+        ? (message as HiveMessage)
+        : null
     default:
       return null
   }

@@ -1,4 +1,2 @@
-* text=auto eol=lf
-*.woff2 binary
-*.png binary
-*.jpg binary
+*.sh text eol=lf
+infra/postgres/hive-restore.sh text eol=lf

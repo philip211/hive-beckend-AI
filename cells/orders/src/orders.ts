@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import {
   connectBus,
   createCell,
@@ -9,7 +10,9 @@ import {
   readJson,
   reportHandoff,
   sendJson,
+  serveCalls,
   startOutboxRelay,
+  storageMigrations,
   withTransaction,
   type CellConfig,
 } from '@hive/cell-kit'
@@ -41,6 +44,11 @@ const MIGRATIONS = [
       );
     `,
   },
+  {
+    // what the frontend tells about an order besides its items, as a document: a promo code, where it came from
+    id: 'orders_0002_details',
+    sql: `ALTER TABLE orders ADD COLUMN details jsonb NOT NULL DEFAULT '{}'::jsonb;`,
+  },
 ]
 
 /** The cell's own HTTP API. It is not a bus contract, so it lives here and not in @hive/contracts. */
@@ -55,6 +63,12 @@ const NewOrder = Type.Object(
       ),
       { minItems: 1, maxItems: 100 },
     ),
+    details: Type.Optional(
+      Type.Object(
+        { promo: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })), channel: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })) },
+        { additionalProperties: false },
+      ),
+    ),
   },
   { additionalProperties: false },
 )
@@ -66,7 +80,8 @@ export const createOrdersCell = async (config: CellConfig) => {
   const created = metrics.counter('orders_created_total', 'Orders stored')
 
   const migrationPool = createPool(config.migrationDatabaseUrl, { max: 1, application: 'orders-migrate' })
-  const applied = await migrate(migrationPool, MIGRATIONS).finally(() => migrationPool.end())
+  // what the live hive changed in this cell's tables comes after its own migrations (storage.migrations.json)
+  const applied = await migrate(migrationPool, [...MIGRATIONS, ...storageMigrations(join(import.meta.dirname, '..'))]).finally(() => migrationPool.end())
   if (applied.length > 0) log.info('migrations applied', { applied })
 
   const pool = createPool(config.databaseUrl, { application: 'orders' })
@@ -80,6 +95,21 @@ export const createOrdersCell = async (config: CellConfig) => {
     onBacklog: reportHandoff(cell),
   })
 
+  // hive.call('orders.stats') from a frontend: counts only, no one's orders.
+  const calls = serveCalls(
+    nc,
+    manifest,
+    {
+      stats: async () => {
+        const { rows } = await pool.query<{ total: number; last_hour: number }>(
+          "SELECT count(*)::int AS total, count(*) FILTER (WHERE created_at > now() - interval '1 hour')::int AS last_hour FROM orders",
+        )
+        return { total: rows[0]!.total, lastHour: rows[0]!.last_hour }
+      },
+    },
+    (line) => log.warn(line),
+  )
+
   cell.check('database', () => pool.query('SELECT 1'))
   cell.check('bus', async () => {
     if (nc.isClosed()) throw new Error('NATS connection closed')
@@ -87,6 +117,7 @@ export const createOrdersCell = async (config: CellConfig) => {
   // stop order: the relay first (it uses both), then the bus, then the database
   cell.onShutdown('database', () => pool.end())
   cell.onShutdown('bus', () => nc.drain())
+  cell.onShutdown('calls', async () => calls.stop())
   cell.onShutdown('outbox relay', () => relay.stop())
 
   cell.route(async (request, response, url) => {
@@ -111,12 +142,13 @@ export const createOrdersCell = async (config: CellConfig) => {
         { source: cell.source, subject: `order:${orderId}` },
       )
       await withTransaction(pool, async (client) => {
-        await client.query('INSERT INTO orders (id, customer_id, total_minor, currency, items) VALUES ($1, $2, $3, $4, $5)', [
+        await client.query('INSERT INTO orders (id, customer_id, total_minor, currency, items, details) VALUES ($1, $2, $3, $4, $5, $6)', [
           orderId,
           order.customerId,
           totalMinor,
           order.currency,
           JSON.stringify(order.items),
+          JSON.stringify(order.details ?? {}),
         ])
         await enqueue(client, OrderCreated, event)
       })
@@ -127,9 +159,35 @@ export const createOrdersCell = async (config: CellConfig) => {
       return true
     }
 
+    // A customer's latest orders, or the latest orders with a promo code. The migrations give neither an
+    // index on purpose: the hive's storage rules find the slow read in the collector's snapshots and
+    // propose one (ADR-0009); the promo code sits inside the JSONB document, so its index is on an expression.
+    if (request.method === 'GET' && url.pathname === '/orders') {
+      const customerId = url.searchParams.get('customerId')
+      const promo = url.searchParams.get('promo')
+      if (promo && !customerId) {
+        const { rows } = await pool.query(
+          "/* route: GET /orders */ SELECT id, customer_id, total_minor, currency, created_at FROM orders WHERE details->>'promo' = $1 ORDER BY created_at DESC LIMIT 50",
+          [promo],
+        )
+        sendJson(response, 200, { orders: rows.map((row) => ({ ...row, total_minor: Number(row.total_minor) })) })
+        return true
+      }
+      if (!customerId) {
+        sendJson(response, 400, { error: 'customerId or promo is required' })
+        return true
+      }
+      const { rows } = await pool.query(
+        '/* route: GET /orders */ SELECT id, total_minor, currency, created_at FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 50',
+        [customerId],
+      )
+      sendJson(response, 200, { orders: rows.map((row) => ({ ...row, total_minor: Number(row.total_minor) })) })
+      return true
+    }
+
     const match = request.method === 'GET' ? /^\/orders\/([0-9a-f-]{36})$/.exec(url.pathname) : null
     if (match) {
-      const { rows } = await pool.query('SELECT id, customer_id, total_minor, currency, items, created_at FROM orders WHERE id = $1', [match[1]])
+      const { rows } = await pool.query('/* route: GET /orders/:id */ SELECT id, customer_id, total_minor, currency, items, details, created_at FROM orders WHERE id = $1', [match[1]])
       if (rows.length === 0) sendJson(response, 404, { error: 'order not found' })
       else sendJson(response, 200, { ...rows[0], total_minor: Number(rows[0].total_minor) })
       return true

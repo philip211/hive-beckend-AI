@@ -191,7 +191,7 @@ export const HoloBase = () => {
       if (!label) return
       const mid = (district.start + district.end) / 2
       const facing = Math.cos(mid) * toCamera.x + Math.sin(mid) * toCamera.z
-      const visibility = (0.18 + 0.82 * Math.max(0, Math.min(1, (facing + 0.2) / 0.8))) * appear * layerMix.labels
+      const visibility = (0.45 + 0.55 * Math.max(0, Math.min(1, (facing + 0.2) / 0.8))) * appear * layerMix.labels
       label.style.opacity = String(i === focusIndex ? Math.max(visibility, 0.9 * appear * layerMix.labels) : visibility)
       // Hidden labels must not catch clicks meant for the hive.
       label.style.pointerEvents = layerMix.labels > 0.5 ? 'auto' : 'none'
@@ -211,9 +211,12 @@ export const HoloBase = () => {
       <lineSegments geometry={graticule} material={graticuleMaterial} frustumCulled={false} raycast={() => null} renderOrder={1} />
       {districts.map((district, i) => {
         const mid = (district.start + district.end) / 2
+        // A group can lie in two runs of the sphere (a live instance added later sits at the end of the
+        // order), so the key counts the group's runs before this one.
+        const run = districts.slice(0, i).filter((other) => other.group === district.group).length
         return (
           <Html
-            key={district.group}
+            key={`${district.group}:${run}`}
             position={[Math.cos(mid) * LABEL_RADIUS, PLATE_Y, Math.sin(mid) * LABEL_RADIUS]}
             center
             zIndexRange={[3, 0]}

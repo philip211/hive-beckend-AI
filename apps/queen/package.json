@@ -1,0 +1,21 @@
+{
+  "name": "@hive/queen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The queen on the live hive: election, heartbeat, homeostasis ladder and capacity plans. She proposes, never executes.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/cell-kit": "*",
+    "@hive/contracts": "*",
+    "@hive/storage": "*",
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
+    "yaml": "^2.9.1"
+  }
+}

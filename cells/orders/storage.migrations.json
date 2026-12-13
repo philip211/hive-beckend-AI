@@ -1,0 +1,29 @@
+{
+  "note": "Written by the hive orchestrator: what the live hive changed in this cell's storage (ADR-0009). The cell applies these after its own migrations. Do not edit by hand; commit it with the cell.",
+  "migrations": [
+    {
+      "id": "storage_storage_index_letok_orders_orders_customer_id_mxgr4l95_add",
+      "plan": "storage-index-letok.orders.orders.customer_id~mxgr4l95",
+      "at": "2026-12-09T23:37:38.052Z",
+      "sql": "CREATE INDEX IF NOT EXISTS \"orders_customer_id_idx\" ON \"orders\" (\"customer_id\")"
+    },
+    {
+      "id": "storage_storage_index_letok_orders_orders_customer_id_mxgr4l95_drop",
+      "plan": "storage-index-letok.orders.orders.customer_id~mxgr4l95",
+      "at": "2026-12-09T23:49:26.152Z",
+      "sql": "DROP INDEX IF EXISTS \"orders_customer_id_idx\""
+    },
+    {
+      "id": "storage_storage_index_letok_orders_orders_details_mxkyrkqz_add",
+      "plan": "storage-index-letok.orders.orders.details~mxkyrkqz",
+      "at": "2026-12-12T22:09:42.695Z",
+      "sql": "CREATE INDEX IF NOT EXISTS \"orders_details_idx\" ON \"orders\" (\"details\")"
+    },
+    {
+      "id": "storage_storage_index_letok_orders_orders_details_promo_mxkyxteg_add",
+      "plan": "storage-index-letok.orders.orders.details.promo~mxkyxteg",
+      "at": "2026-12-12T22:16:35.223Z",
+      "sql": "CREATE INDEX IF NOT EXISTS \"orders_details_promo_idx\" ON \"orders\" ((\"details\"->>'promo'))"
+    }
+  ]
+}

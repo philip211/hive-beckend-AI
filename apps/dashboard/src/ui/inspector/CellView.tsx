@@ -1,15 +1,16 @@
-import { useMemo } from 'react'
+import { useState } from 'react'
 import { getCellHistory, getGroupHistory } from '../../state/history'
-import { useHiveStore } from '../../state/hiveStore'
 import type { HiveCell } from '@hive/contracts'
+import { CopyButton, Tabs } from '../kit/kit'
 import { BroodMark } from '../BroodMark'
-import { EventList } from '../EventList'
-import { formatClock, formatInteger, formatPercent } from '../format'
+import { formatClock, formatInteger } from '../format'
 import { useAnimatedNumber } from '../hooks'
 import { STAGE_LABEL, STATUS_LABEL, TIER_LABEL } from '../labels'
 import { CellComb } from './CellComb'
+import { CellTerminal } from './CellTerminal'
 import { AmongNeighbours, StatusTrack, Trend } from './charts'
 import { loadRank } from './groupStats'
+import { groupReaction, thresholdReason } from './thresholdReason'
 
 /** Queue depth against the cell's own reaction threshold (1): the cell works when the bar passes the tick. */
 const ThresholdBar = ({ queue, threshold }: { queue: number; threshold: number }) => (
@@ -19,6 +20,38 @@ const ThresholdBar = ({ queue, threshold }: { queue: number; threshold: number }
   </span>
 )
 
+type CellTab = 'terminal' | 'data' | 'manifest' | 'history' | 'links'
+
+const CELL_TABS: { id: CellTab; label: string }[] = [
+  { id: 'terminal', label: 'Терминал' },
+  { id: 'data', label: 'Данные' },
+  { id: 'manifest', label: 'Манифест' },
+  { id: 'history', label: 'История' },
+  { id: 'links', label: 'Связи' },
+]
+
+/** The tab outlives the cell: stepping through a group with ← → keeps you on the same tab. */
+let lastTab: CellTab = 'terminal'
+
+/**
+ * What the hive knows about the cell, written as its manifest. Only fields the stream really reports:
+ * nothing here is made up to look complete.
+ */
+const manifestOf = (cell: HiveCell) =>
+  [
+    `cell: ${cell.id}`,
+    `service: ${cell.name}`,
+    `group: ${cell.group}`,
+    `tier: ${cell.tier}`,
+    `brood: ${cell.brood}${cell.brood ? '   # строгий SLO' : ''}`,
+    cell.app ? `app: ${cell.app}` : null,
+    cell.version ? `version: ${cell.version}` : null,
+    cell.stage ? `rollout: ${cell.stage}` : null,
+    cell.threshold !== undefined ? `threshold: ${cell.threshold.toFixed(2)}   # порог реакции на очередь` : null,
+  ]
+    .filter(Boolean)
+    .join('\n')
+
 type CellViewProps = {
   cell: HiveCell
   /** The cell's group, in the comb's order. */
@@ -26,13 +59,18 @@ type CellViewProps = {
 }
 
 export const CellView = ({ cell, siblings }: CellViewProps) => {
-  const allEvents = useHiveStore((state) => state.events)
-  const events = useMemo(() => allEvents.filter((event) => event.cellId === cell.id).slice(0, 5), [allEvents, cell.id])
   const history = getCellHistory(cell.id)
   const groupHistory = getGroupHistory(cell.group)
-  const load = useAnimatedNumber(cell.load * 100, 450)
+  const load = useAnimatedNumber(cell.load * 100)
   const failing = cell.status === 'error' || cell.status === 'quarantine'
   const working = cell.status === 'active' || cell.status === 'idle'
+  const reason = thresholdReason(cell, history.state)
+  const reaction = groupReaction(siblings)
+  const [tab, setTab] = useState<CellTab>(lastTab)
+  const chooseTab = (next: CellTab) => {
+    lastTab = next
+    setTab(next)
+  }
 
   return (
     <>
@@ -69,99 +107,137 @@ export const CellView = ({ cell, siblings }: CellViewProps) => {
         />
       </section>
 
-      {working && siblings.length > 1 && (
+      <Tabs items={CELL_TABS} value={tab} onChange={chooseTab} label="Разделы соты" />
+
+      {tab === 'terminal' && (
         <section className="inspector__section">
           <h3 className="section-title">
-            Среди соседей
-            <span className="section-title__hint">нагрузка сот группы</span>
+            Терминал соты
+            <span className="section-title__hint">поток её событий</span>
           </h3>
-          <AmongNeighbours cell={cell} group={siblings} rank={loadRank(cell, siblings)} />
+          <CellTerminal cell={cell} />
         </section>
       )}
 
-      {history.state.length > 1 && (
+      {tab === 'data' && (
+        <>
+          {reason && cell.queueDepth !== undefined && cell.threshold !== undefined && (
+            <section className="inspector__section">
+              <h3 className="section-title">
+                Порог реакции
+                <span className="section-title__hint">почему сота так себя ведёт</span>
+              </h3>
+              <ThresholdBar queue={cell.queueDepth} threshold={cell.threshold} />
+              <p className="inspector__reason">{reason}</p>
+              {reaction && <p className="inspector__reason inspector__reason--quiet">{reaction}</p>}
+            </section>
+          )}
+          <section className="inspector__section">
+            <dl className="facts">
+              {cell.handoffWaitMs !== undefined && (
+                <div>
+                  <dt>Ожидание передачи</dt>
+                  <dd className={cell.trembling ? 'facts__honey' : undefined}>{formatInteger(cell.handoffWaitMs)} мс</dd>
+                </div>
+              )}
+              {cell.rps !== undefined && (
+                <div>
+                  <dt>Запросов в секунду</dt>
+                  <dd>{formatInteger(cell.rps)}</dd>
+                </div>
+              )}
+              {cell.app && (
+                <div>
+                  <dt>Приложение</dt>
+                  <dd>{cell.app}</dd>
+                </div>
+              )}
+              {cell.version && (
+                <div>
+                  <dt>Версия</dt>
+                  <dd>
+                    {cell.version}
+                    {cell.stage && cell.stage !== 'full' ? `, ${STAGE_LABEL[cell.stage]}` : ''}
+                  </dd>
+                </div>
+              )}
+              {cell.respawnedAt && (
+                <div>
+                  <dt>Пересоздана</dt>
+                  <dd>{formatClock(cell.respawnedAt)}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Обновлено</dt>
+                <dd>{formatClock(cell.updatedAt)}</dd>
+              </div>
+              <div>
+                <dt>Идентификатор</dt>
+                <dd className="facts__id">{cell.id}</dd>
+              </div>
+            </dl>
+          </section>
+        </>
+      )}
+
+      {tab === 'manifest' && (
         <section className="inspector__section">
-          <h3 className="section-title">Что делала</h3>
-          <StatusTrack states={history.state} />
+          <h3 className="section-title">
+            Манифест
+            <span className="section-title__hint">что о соте сообщает поток</span>
+          </h3>
+          <div className="code-block">
+            <pre className="mono">{manifestOf(cell)}</pre>
+            <CopyButton text={manifestOf(cell)} label="Скопировать манифест" />
+          </div>
         </section>
       )}
 
-      <section className="inspector__section">
-        <dl className="facts">
-          {cell.queueDepth !== undefined && cell.threshold !== undefined && (
-            <div className="facts__wide">
-              <dt>
-                Очередь {formatPercent(cell.queueDepth)} при пороге {formatPercent(cell.threshold)}
-              </dt>
-              <dd>
-                <ThresholdBar queue={cell.queueDepth} threshold={cell.threshold} />
-              </dd>
-            </div>
-          )}
-          {cell.handoffWaitMs !== undefined && (
-            <div>
-              <dt>Ожидание передачи</dt>
-              <dd className={cell.trembling ? 'facts__honey' : undefined}>{formatInteger(cell.handoffWaitMs)} мс</dd>
-            </div>
-          )}
-          {cell.rps !== undefined && (
-            <div>
-              <dt>Запросов в секунду</dt>
-              <dd>{formatInteger(cell.rps)}</dd>
-            </div>
-          )}
-          {cell.app && (
-            <div>
-              <dt>Приложение</dt>
-              <dd>{cell.app}</dd>
-            </div>
-          )}
-          {cell.version && (
-            <div>
-              <dt>Версия</dt>
-              <dd>
-                {cell.version}
-                {cell.stage && cell.stage !== 'full' ? `, ${STAGE_LABEL[cell.stage]}` : ''}
-              </dd>
-            </div>
-          )}
-          {cell.respawnedAt && (
-            <div>
-              <dt>Пересоздана</dt>
-              <dd>{formatClock(cell.respawnedAt)}</dd>
-            </div>
-          )}
-          <div>
-            <dt>Обновлено</dt>
-            <dd>{formatClock(cell.updatedAt)}</dd>
-          </div>
-          <div>
-            <dt>Идентификатор</dt>
-            <dd className="facts__id">{cell.id}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="inspector__section">
-        <h3 className="section-title">
-          Следы соты
-          <span className="section-title__hint">из журнала улья</span>
-        </h3>
-        {events.length ? (
-          <EventList events={events} currentCellId={cell.id} causes />
-        ) : (
-          <p className="inspector__empty">Сота не попадала в журнал: не падала, не дрожала, на карантин не уходила.</p>
-        )}
-      </section>
-
-      {siblings.length > 1 && (
+      {tab === 'history' && (
         <section className="inspector__section">
           <h3 className="section-title">
-            Соседи по группе
-            <span className="section-title__hint">← → листают</span>
+            Что делала
+            <span className="section-title__hint">последние полторы минуты</span>
           </h3>
-          <CellComb cells={siblings} currentId={cell.id} compact label={`Соседи по группе ${cell.group}`} />
+          {history.state.length > 1 ? <StatusTrack states={history.state} /> : <p className="inspector__reason inspector__reason--quiet">История копится с момента, как дашборд открыт.</p>}
+          <dl className="facts">
+            {cell.respawnedAt && (
+              <div>
+                <dt>Пересоздана</dt>
+                <dd>{formatClock(cell.respawnedAt)}</dd>
+              </div>
+            )}
+            <div>
+              <dt>Обновлено</dt>
+              <dd>{formatClock(cell.updatedAt)}</dd>
+            </div>
+          </dl>
         </section>
+      )}
+
+      {tab === 'links' && (
+        <>
+          {working && siblings.length > 1 && (
+            <section className="inspector__section">
+              <h3 className="section-title">
+                Среди соседей
+                <span className="section-title__hint">нагрузка сот группы</span>
+              </h3>
+              <AmongNeighbours cell={cell} group={siblings} rank={loadRank(cell, siblings)} />
+            </section>
+          )}
+          {siblings.length > 1 ? (
+            <section className="inspector__section">
+              <h3 className="section-title">
+                Соседи по группе
+                <span className="section-title__hint">← → листают</span>
+              </h3>
+              <CellComb cells={siblings} currentId={cell.id} compact label={`Соседи по группе ${cell.group}`} />
+            </section>
+          ) : (
+            <p className="inspector__reason inspector__reason--quiet">Сота одна в своей группе.</p>
+          )}
+        </>
       )}
     </>
   )

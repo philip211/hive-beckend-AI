@@ -1,0 +1,22 @@
+{
+  "name": "@hive/scan",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "hive scan: reads a frontend with the TypeScript compiler and proposes a backend plan as a diff, each line tied to the code it came from.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./plan": "./src/plan.ts",
+    "./entry": "./src/entry.ts",
+    "./model": "./src/model.ts",
+    "./fixtures/recipes-app.scan.json": "./fixtures/recipes-app.scan.json"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/contracts": "*",
+    "typescript": "~5.9.3"
+  }
+}

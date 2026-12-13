@@ -1,0 +1,21 @@
+{
+  "name": "@hive/quorum",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The quorum on the live hive: independent checks on every plan of the queen, then a verdict. It approves or rejects, never executes.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/cell-kit": "*",
+    "@hive/contracts": "*",
+    "@hive/storage": "*",
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
+    "yaml": "^2.9.1"
+  }
+}

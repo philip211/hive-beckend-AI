@@ -1,5 +1,7 @@
 import type { TSchema } from 'typebox'
 import { Compile } from 'typebox/compile'
+import { AppsReport } from './apps.ts'
+import { ChangesReport } from './changes.ts'
 import { PUBLISHED_STREAM_MESSAGES } from './stream.ts'
 
 /**
@@ -47,3 +49,13 @@ export const checkMessage = (message: unknown): string | null => {
   if (!check) return `unknown message type: ${String(type)}`
   return check(message)
 }
+
+const reportCheck = compileCheck(ChangesReport, 'report')
+
+/** Checks a «Что изменилось» report before hive.stream serves it. */
+export const checkChangesReport = (report: unknown): string | null => reportCheck(report)
+
+const appsCheck = compileCheck(AppsReport, 'apps')
+
+/** Checks the /apps report before hive.stream serves it. */
+export const checkAppsReport = (report: unknown): string | null => appsCheck(report)

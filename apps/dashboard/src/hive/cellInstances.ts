@@ -1,4 +1,4 @@
-import { AdditiveBlending, DoubleSide, InstancedBufferAttribute, InstancedMesh, Matrix4, ShaderMaterial, Vector2, Vector3, Vector4 } from 'three'
+import { AdditiveBlending, Color, DoubleSide, InstancedBufferAttribute, InstancedMesh, Matrix4, ShaderMaterial, Vector2, Vector3, Vector4 } from 'three'
 import { sceneColors } from '../theme'
 import { RIM_WIDTH } from './cellGeometry'
 import type { SphereCell } from './goldberg'
@@ -18,6 +18,9 @@ export const createCellMaterial = () =>
       uWinter: { value: 0 },
       uThreat: { value: 0 },
       uAlarm: { value: 99 },
+      uCoreLight: { value: 0 },
+      uCoreColor: { value: new Color() },
+      uCoreFocus: { value: 0 },
       uHeartbeat: { value: 99 },
       uShake: { value: 1 },
       uScan: { value: new Vector2(2, 0) },

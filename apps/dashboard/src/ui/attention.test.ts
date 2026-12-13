@@ -33,4 +33,44 @@ describe('attentionItems', () => {
     )
     expect(items.map((item) => item.target)).toEqual([{ mechanism: 4 }, { mechanism: 10 }])
   })
+
+  it('asks for a person when a plan waits for human confirmation, and only reports one that machines still vote on', () => {
+    const plan = (human: 'pending' | 'running') =>
+      makeHive({
+        plan: {
+          id: 'p',
+          title: 'Отделить рой',
+          status: 'voting',
+          proposedAt: 0,
+          checks: [
+            { key: 'canary', state: human === 'running' ? 'passed' : 'running' },
+            { key: 'human', state: human },
+          ],
+        },
+      })
+    expect(attentionItems(plan('running'), [])[0]).toMatchObject({ key: 'plan', tone: 'honey', title: 'Матка ждёт подтверждения' })
+    expect(attentionItems(plan('pending'), [])[0]).toMatchObject({ key: 'plan', tone: 'frost', title: 'План матки: Отделить рой' })
+  })
+
+  it('asks for a decision on a storage change only a person may apply, and leads to the storage evolution', () => {
+    const change = (title: string, status: 'waiting' | 'applied') => ({
+      id: title,
+      app: 'letok',
+      cell: 'orders',
+      rule: 'partition' as const,
+      title,
+      risk: 'C' as const,
+      status,
+      explanation: '',
+      proposedAt: 0,
+      forecast: [],
+      checks: [],
+    })
+    const one = attentionItems(makeHive({ storage: [change('Партиции events по месяцам', 'waiting'), change('Кэш', 'applied')] }), [])
+    expect(one).toEqual([
+      expect.objectContaining({ key: 'storage', tone: 'honey', title: 'Хранилище ждёт решения', target: { storage: true } }),
+    ])
+    const two = attentionItems(makeHive({ storage: [change('А', 'waiting'), change('Б', 'waiting')] }), [])
+    expect(two[0]).toMatchObject({ title: 'Хранилище: 2 изменения ждут решения', detail: 'А; Б' })
+  })
 })

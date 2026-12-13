@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import {
   connectBus,
   consume,
@@ -11,6 +12,7 @@ import {
   reportHandoff,
   sendJson,
   startOutboxRelay,
+  storageMigrations,
   type CellConfig,
 } from '@hive/cell-kit'
 import { newUuidV7, OrderCreated, ReceiptIssued } from '@hive/contracts'
@@ -46,7 +48,8 @@ export const createReceiptsCell = async (config: CellConfig) => {
   const issued = metrics.counter('receipts_issued_total', 'Receipts issued, and repeats skipped')
 
   const migrationPool = createPool(config.migrationDatabaseUrl, { max: 1, application: 'receipts-migrate' })
-  const applied = await migrate(migrationPool, MIGRATIONS).finally(() => migrationPool.end())
+  // what the live hive changed in this cell's tables comes after its own migrations (storage.migrations.json)
+  const applied = await migrate(migrationPool, [...MIGRATIONS, ...storageMigrations(join(import.meta.dirname, '..'))]).finally(() => migrationPool.end())
   if (applied.length > 0) log.info('migrations applied', { applied })
 
   const pool = createPool(config.databaseUrl, { application: 'receipts' })
@@ -93,7 +96,7 @@ export const createReceiptsCell = async (config: CellConfig) => {
   cell.route(async (request, response, url) => {
     const match = request.method === 'GET' ? /^\/receipts\/by-order\/([^/]{1,64})$/.exec(url.pathname) : null
     if (!match) return false
-    const { rows } = await pool.query('SELECT id, order_id, total_minor, currency, issued_at FROM receipts WHERE order_id = $1', [match[1]])
+    const { rows } = await pool.query('/* route: GET /receipts/by-order/:orderId */ SELECT id, order_id, total_minor, currency, issued_at FROM receipts WHERE order_id = $1', [match[1]])
     if (rows.length === 0) sendJson(response, 404, { error: 'no receipt for this order yet' })
     else sendJson(response, 200, { ...rows[0], total_minor: Number(rows[0].total_minor) })
     return true

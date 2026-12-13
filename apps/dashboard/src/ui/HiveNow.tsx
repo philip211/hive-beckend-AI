@@ -2,6 +2,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useHiveStore } from '../state/hiveStore'
 import { useNow } from './hooks'
 import { BREAKER_LABEL, LADDER_LABEL, LADDER_STEPS, THREAT_LABEL } from './labels'
+import { SkeletonLines } from './Skeleton'
 
 const Queen = () => {
   const { queen, beat } = useHiveStore(useShallow((state) => ({ queen: state.hive.queen, beat: state.pulses.heartbeat })))
@@ -27,7 +28,7 @@ const Queen = () => {
     <dd className="now__value">
       {/* Re-keyed on every heartbeat so the dot pulses with it. */}
       <i key={beat} className="queen-dot queen-dot--beat" aria-hidden="true" />
-      {queen.leader} на связи
+      {queen.leader} на связи{queen.mind === 'library' && ', модель выключена, планы из библиотеки'}
     </dd>
   )
 }
@@ -56,6 +57,16 @@ export const HiveNow = () => {
   const { mode, threat, ladder } = useHiveStore(
     useShallow((state) => ({ mode: state.hive.mode, threat: state.hive.threat, ladder: state.hive.ladder })),
   )
+  // Until the first snapshot the store holds defaults; shown, they would read as «спокойно», «SLO в норме».
+  const loaded = useHiveStore((state) => Object.keys(state.cells).length > 0)
+
+  if (!loaded) {
+    return (
+      <section className="now" aria-label="Улей сейчас">
+        <SkeletonLines widths={['70%', '82%', '58%', '64%', '50%']} label="Состояние улья загружается" />
+      </section>
+    )
+  }
 
   return (
     <section className="now" aria-label="Улей сейчас">
