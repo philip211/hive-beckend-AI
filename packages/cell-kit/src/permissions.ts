@@ -1,4 +1,4 @@
-import { cellName, deadLetterTopic, vitalsTopic, type CellManifest } from '@hive/contracts'
+import { cellName, deadLetterTopic, pollenTopic, vitalsTopic, type CellManifest } from '@hive/contracts'
 
 /**
  * Rights of a cell, derived from its manifest and nothing else. A cell may publish only its own
@@ -24,6 +24,8 @@ export const natsPermissions = (manifest: CellManifest) => {
     `hive.sig.*.${manifest.app}.${cell}`,
     'hive.sys.cell.register',
     vitalsTopic(manifest.id),
+    // pollen (ADR-0010): its own summaries, on core NATS
+    pollenTopic(manifest.app, cell),
     // JetStream API: account info, and only the cell's own durable consumers
     '$JS.API.INFO',
   ]
@@ -39,14 +41,19 @@ export const natsPermissions = (manifest: CellManifest) => {
       deadLetterTopic(subject),
     )
   }
-  return { publish: { allow: publish }, subscribe: { allow: ['_INBOX.>', ...LISTENS] } }
+  const calls = (manifest.calls ?? []).map((call) => callTopic(manifest.app, cell, call.name))
+  // allow_responses: a cell answering calls may reply to the request it received, and to nothing else.
+  return { publish: { allow: publish }, subscribe: { allow: ['_INBOX.>', ...LISTENS, ...calls] }, allowResponses: calls.length > 0 }
 }
+
+/** Where a server function is asked: hive.call.<app>.<cell>.<name>. */
+export const callTopic = (app: string, cell: string, name: string) => `hive.call.${app}.${cell}.${name}`
 
 const quote = (value: string) => JSON.stringify(value)
 
 /** The cell's user entry for nats.conf. */
 export const natsUserBlock = (manifest: CellManifest, password: string) => {
-  const { publish, subscribe } = natsPermissions(manifest)
+  const { publish, subscribe, allowResponses } = natsPermissions(manifest)
   const list = (items: string[]) => items.map((item) => `            ${quote(item)}`).join(',\n')
   return [
     `      # ${manifest.id}: generated from its manifest`,
@@ -55,6 +62,7 @@ export const natsUserBlock = (manifest: CellManifest, password: string) => {
     `        permissions: {`,
     `          publish: { allow: [\n${list(publish.allow)}\n          ] }`,
     `          subscribe: { allow: [\n${list(subscribe.allow)}\n          ] }`,
+    ...(allowResponses ? ['          allow_responses: true'] : []),
     `        }`,
     `      }`,
   ].join('\n')
@@ -68,8 +76,8 @@ export const natsUserBlock = (manifest: CellManifest, password: string) => {
 export const databaseName = (manifest: Pick<CellManifest, 'app'>) => manifest.app
 export const schemaName = (manifest: Pick<CellManifest, 'id'>) => cellName(manifest)
 
-const ident = (name: string) => `"${name.replaceAll('"', '""')}"`
-const literal = (value: string) => `'${value.replaceAll("'", "''")}'`
+export const ident = (name: string) => `"${name.replaceAll('"', '""')}"`
+export const literal = (value: string) => `'${value.replaceAll("'", "''")}'`
 
 /**
  * Grants for a role that runs the cell: its schema and, inside it, only the tables in data.tables

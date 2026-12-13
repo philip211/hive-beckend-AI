@@ -1,0 +1,22 @@
+{
+  "name": "@hive/orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The orchestrator on the live hive: runs the instances of every cell behind the cell's own port and applies the plans the quorum approved.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "node src/main.ts --watch-cells",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/cell-kit": "*",
+    "@hive/contracts": "*",
+    "@hive/door": "*",
+    "@hive/storage": "*",
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
+    "yaml": "^2.9.1"
+  }
+}

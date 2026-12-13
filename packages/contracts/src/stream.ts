@@ -1,4 +1,6 @@
 import { Type, type Static, type TSchema } from 'typebox'
+import { StorageChange } from './storage.ts'
+import { BackupState } from './backup.ts'
 import { PROTOCOL_VERSION } from './version.ts'
 
 /**
@@ -88,12 +90,18 @@ export const QueenState = Type.Object(
     leader: Type.String(),
     candidates: Type.Optional(Type.Array(Type.String())),
     lastHeartbeatAt: timestamp(),
+    /**
+     * Where her plans come from (1.3): model, a language model reasoning about the hive; library, the model
+     * is off (outage, spent budget) and she picks from tested plan templates. Absent means model.
+     */
+    mind: Type.Optional(Type.Enum(['model', 'library'])),
   },
   closed,
 )
 export type QueenState = Static<typeof QueenState>
 
-export const QuorumCheckKey = Type.Enum(['policy', 'dry-run', 'reviewer', 'canary'])
+/** human (1.3): a class C plan, irreversible or widening rights, waits for a person after the machines. */
+export const QuorumCheckKey = Type.Enum(['policy', 'dry-run', 'reviewer', 'canary', 'human'])
 export type QuorumCheckKey = Static<typeof QuorumCheckKey>
 export const QuorumCheckState = Type.Enum(['pending', 'running', 'passed', 'failed'])
 export type QuorumCheckState = Static<typeof QuorumCheckState>
@@ -148,6 +156,27 @@ export const Swarm = Type.Object(
 )
 export type Swarm = Static<typeof Swarm>
 
+/**
+ * Who comes to a project through the entrance (hive.sys.entrance.clients): sessions alive now and over
+ * a week, the last report's hellos and refusals, and the frontend versions its contract now breaks.
+ */
+export const AppClients = Type.Object(
+  {
+    active: Type.Integer({ minimum: 0 }),
+    sessions: Type.Integer({ minimum: 0 }),
+    hellos: Type.Integer({ minimum: 0 }),
+    refused: Type.Integer({ minimum: 0 }),
+    /** Frontend versions seen in the week. */
+    versions: Type.Integer({ minimum: 0 }),
+    broken: Type.Array(
+      Type.Object({ platform: Type.String({ minLength: 1 }), appVersion: Type.String({ minLength: 1 }), sessions: Type.Integer({ minimum: 0 }), breaks: Type.Array(Type.String()) }, closed),
+      { maxItems: 20 },
+    ),
+  },
+  closed,
+)
+export type AppClients = Static<typeof AppClients>
+
 /** Hive-wide state. */
 export const HiveState = Type.Object(
   {
@@ -156,11 +185,19 @@ export const HiveState = Type.Object(
     /** 0 calm … 3 attack, from anomalies; 2+ turns on step-up checks at the entrance (8). */
     threat: ThreatLevel,
     ladder: LadderStep,
+    /** Each project's own ladder, for the projects above step 0; `ladder` is the highest of them. */
+    ladders: Type.Optional(Type.Record(Type.String({ minLength: 1 }), LadderStep)),
+    /** Each project's clients and the versions its contract breaks, from the entrance. */
+    clients: Type.Optional(Type.Record(Type.String({ minLength: 1 }), AppClients)),
     queen: QueenState,
     plan: Type.Union([QuorumPlan, Type.Null()]),
     apps: Type.Array(AppFloor),
     breakers: Type.Array(Breaker),
     swarm: Type.Union([Swarm, Type.Null()]),
+    /** Storage evolution (1.4, ADR-0009): changes to how the apps keep their data, newest first. */
+    storage: Type.Optional(Type.Array(StorageChange)),
+    /** Backups (1.10, slice 3): what is stored, how fresh, and the restore drills that prove it. */
+    backups: Type.Optional(BackupState),
   },
   closed,
 )
@@ -184,12 +221,16 @@ export const SIGNAL_KINDS = [
   'plan-proposed',
   'plan-approved',
   'plan-rejected',
+  'plan-applied',
+  'forecast-checked',
+  'plan-reverted',
   'stop-signal',
   'dance',
   'breaker-open',
   'breaker-closed',
   'swarm-started',
   'swarm-settled',
+  'anomaly',
 ] as const
 export const SignalKind = Type.Enum([...SIGNAL_KINDS])
 export type SignalKind = (typeof SIGNAL_KINDS)[number]
@@ -251,6 +292,47 @@ export const ScenarioState = Type.Object(
 )
 export type ScenarioState = Static<typeof ScenarioState>
 
+/**
+ * Kinds of line in a cell's event feed (1.2):
+ * - vitals: the cell's signal vector;
+ * - signal: a bus signal that names the cell (tremble, dance, quarantine…);
+ * - decision: a plan of the queen or the quorum that names the cell;
+ * - lifecycle: born, registered, status changed, gone silent, forgotten;
+ * - error: the cell started failing;
+ * - request: one request the cell served. The only kind that is sampled under load.
+ */
+export const CELL_EVENT_KINDS = ['vitals', 'signal', 'decision', 'lifecycle', 'error', 'request'] as const
+export const CellEventKind = Type.Enum([...CELL_EVENT_KINDS])
+export type CellEventKind = (typeof CELL_EVENT_KINDS)[number]
+
+/**
+ * Where a feed line came from, so the dashboard never passes one off as another:
+ * - bus: a CloudEvent the cell published, shown as it arrived;
+ * - stream: hive.stream's own conclusion, e.g. a cell that went silent;
+ * - simulation: made up by the scripted demo.
+ */
+export const CellEventOrigin = Type.Enum(['bus', 'stream', 'simulation'])
+export type CellEventOrigin = Static<typeof CellEventOrigin>
+
+/** One line of a cell's event feed (1.2). Personal data is cut out before it gets here. */
+export const CellEvent = Type.Object(
+  {
+    id: nonEmpty(),
+    at: timestamp(),
+    kind: CellEventKind,
+    /** The line as the terminal prints it, e.g. "в работе 3 из 8, очередь 4, ожидание 54 мс". */
+    summary: nonEmpty(),
+    origin: CellEventOrigin,
+    /** Other cells the event names; the dashboard can light them up. */
+    cellIds: Type.Optional(Type.Array(nonEmpty())),
+    traceId: Type.Optional(TraceId),
+    /** The full record behind the line: the CloudEvent for origin bus. */
+    envelope: Type.Unknown(),
+  },
+  closed,
+)
+export type CellEvent = Static<typeof CellEvent>
+
 const message = <Shape extends Record<string, TSchema>>(type: string, fields: Shape) =>
   Type.Object({ type: Type.Literal(type), ...fields }, { ...closed, $id: `hive.stream/${type}@${PROTOCOL_VERSION}` })
 
@@ -262,6 +344,7 @@ const message = <Shape extends Record<string, TSchema>>(type: string, fields: Sh
  * - hive: changed hive-wide fields.
  * - signal: one event from the bus.
  * - scenario: position in a scripted scenario (simulators only).
+ * - cell-feed: new lines of the event feed of the cell this dashboard watches (1.2).
  */
 export const SnapshotMessage = Type.Object(
   {
@@ -279,11 +362,45 @@ export const HiveStateMessage = Type.Object({ type: Type.Literal('hive'), state:
 export const SignalMessage = Type.Object({ type: Type.Literal('signal'), signal: HiveSignal }, closed)
 export const ScenarioMessage = Type.Object({ type: Type.Literal('scenario'), scenario: ScenarioState }, closed)
 
-export const HiveMessage = Type.Union([SnapshotMessage, UpdateMessage, RemoveMessage, HiveStateMessage, SignalMessage, ScenarioMessage])
+const cellFeedFields = {
+  cellId: nonEmpty(),
+  /** Oldest first. The first message after a watch carries what the server still holds. */
+  events: Type.Array(CellEvent),
+  /** Requests left out since the last message, because the cell served more than the feed can show. */
+  skipped: Type.Optional(Type.Integer({ minimum: 0 })),
+}
+export const CellFeedMessage = Type.Object({ type: Type.Literal('cell-feed'), ...cellFeedFields }, closed)
+
+export const HiveMessage = Type.Union([SnapshotMessage, UpdateMessage, RemoveMessage, HiveStateMessage, SignalMessage, ScenarioMessage, CellFeedMessage])
 export type HiveMessage = Static<typeof HiveMessage>
 
-/** The one thing a dashboard may send back, and only to a simulator: play the scenario from a moment. */
-export const ControlCommand = Type.Object({ type: Type.Literal('jump'), at: Type.Number() }, closed)
+/** Play the scripted scenario from a moment; only a simulator takes it. */
+export const JumpCommand = Type.Object({ type: Type.Literal('jump'), at: Type.Number() }, closed)
+/** Follow one cell's event feed, or none (1.2). Read-only, so any stream takes it. */
+export const WatchCommand = Type.Object({ type: Type.Literal('watch'), cellId: Type.Union([nonEmpty(), Type.Null()]) }, closed)
+
+/**
+ * A person's decision on what waits for one (1.5): the queen's plan held for the human check, or a
+ * class C storage change. Only a dashboard allowed to control the hive may send it.
+ */
+export const DecideCommand = Type.Object(
+  { type: Type.Literal('decide'), subject: Type.Enum(['plan', 'storage']), id: nonEmpty(), decision: Type.Enum(['approve', 'reject']) },
+  closed,
+)
+export type DecideCommand = Static<typeof DecideCommand>
+
+/**
+ * Backups from the console (1.10): back up now, drill a restore, restore a copy of the hive as it was at
+ * `target` (on a port of its own) or remove that copy. Only a dashboard allowed to control the hive may send it.
+ */
+export const BackupCommand = Type.Object(
+  { type: Type.Literal('backup'), action: Type.Enum(['backup', 'drill', 'copy', 'drop-copy']), target: Type.Optional(Type.Number({ minimum: 0 })) },
+  closed,
+)
+export type BackupCommand = Static<typeof BackupCommand>
+
+/** What a dashboard may send back. */
+export const ControlCommand = Type.Union([JumpCommand, WatchCommand, DecideCommand, BackupCommand])
 export type ControlCommand = Static<typeof ControlCommand>
 
 /**
@@ -301,4 +418,5 @@ export const PUBLISHED_STREAM_MESSAGES: Record<HiveMessage['type'], TSchema> = {
   hive: message('hive', { state: Type.Partial(HiveState) }),
   signal: message('signal', { signal: Type.Object({ id: EventId, traceId: TraceId, ...signalFields }, closed) }),
   scenario: message('scenario', { scenario: ScenarioState }),
+  'cell-feed': message('cell-feed', cellFeedFields),
 }

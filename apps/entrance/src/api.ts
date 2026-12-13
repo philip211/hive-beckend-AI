@@ -18,6 +18,7 @@ import {
   type HiveConfig,
 } from '@hive/contracts'
 import { compileCheck } from '@hive/contracts/validate'
+import { createQuota, type Quota } from './quota.ts'
 import {
   assertRead,
   assertRemove,
@@ -81,6 +82,8 @@ export type ApiOptions = {
   payloadKb?: number
   /** Comment lines on a live stream, so proxies do not close an idle one. */
   heartbeatMs?: number
+  /** The app's one quota (rpsApp), shared with the direct path to cells; its own if not given. */
+  quota?: Quota
   now?: () => number
   log?: (line: string) => void
 }
@@ -100,6 +103,7 @@ type Bucket = { tokens: number; at: number }
 
 export const createApi = (options: ApiOptions) => {
   const { config, key, store, live, auth, call, files = null, devOrigins = [], payloadKb = 64, heartbeatMs = 25_000, now = () => Date.now(), log = () => {} } = options
+  const quota = options.quota ?? createQuota(now)
   const keys = jwks([key])
   const buckets = new Map<string, Bucket>()
 
@@ -170,7 +174,7 @@ export const createApi = (options: ApiOptions) => {
       throw refuse('forbidden', `возможность ${capability} не выдана при рукопожатии`)
     }
     if (!take(`${claims.aud}:${claims.sub}`, app.quotas.rpsUser)) throw Object.assign(refuse('rate_limited', 'слишком много запросов от одной сессии'), { retryAfter: 1 })
-    if (!take(claims.aud, app.quotas.rpsApp)) throw Object.assign(refuse('rate_limited', 'приложение упёрлось в свою квоту запросов'), { retryAfter: 1 })
+    if (!quota.take(claims.aud, app.quotas.rpsApp)) throw Object.assign(refuse('rate_limited', 'приложение упёрлось в свою квоту запросов'), { retryAfter: 1 })
     const caller: Caller = { session: claims.sub, user: claims.uid ?? null }
     return { claims, app, appId: claims.aud, caller, origin: origin || undefined }
   }

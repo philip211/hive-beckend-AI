@@ -207,4 +207,35 @@ describe('createCell', () => {
     await cell.stop()
     expect(order).toEqual(['consumers while draining', 'bus', 'database'])
   })
+
+  it('answers its supervisor’s paths only to the token it was started with, and drains when asked', async () => {
+    process.env.HIVE_SUPERVISOR_TOKEN = 'token-of-7f3a'
+    const cell = make()
+    delete process.env.HIVE_SUPERVISOR_TOKEN
+    const { port } = await cell.start()
+    const post = (path: string, token?: string) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: token ? { 'x-hive-supervisor': token } : {} })
+    try {
+      expect((await post('/_hive/supervise')).status).toBe(404)
+      expect((await post('/_hive/supervise', 'token-of-7f3b')).status).toBe(404)
+      expect((await fetch(`http://127.0.0.1:${port}/_hive/supervise`, { headers: { 'x-hive-supervisor': 'token-of-7f3a' } })).status).toBe(404)
+      const adopted = await post('/_hive/supervise', 'token-of-7f3a')
+      expect(adopted.status).toBe(200)
+      expect(await adopted.json()).toMatchObject({ instance: '7f3a', pid: process.pid, cell: manifest.id })
+      expect((await post('/_hive/shutdown', 'token-of-7f3a')).status).toBe(202)
+      while (cell.state() !== 'stopped') await new Promise((resolve) => setTimeout(resolve, 10))
+    } finally {
+      await cell.stop()
+    }
+  })
+
+  it('without a token has no supervisor paths at all', async () => {
+    const cell = make()
+    const { port } = await cell.start()
+    try {
+      expect((await fetch(`http://127.0.0.1:${port}/_hive/shutdown`, { method: 'POST', headers: { 'x-hive-supervisor': '' } })).status).toBe(404)
+      expect(cell.state()).not.toBe('draining')
+    } finally {
+      await cell.stop()
+    }
+  })
 })

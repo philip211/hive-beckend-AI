@@ -1,0 +1,20 @@
+{
+  "name": "@hive/guard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The guard (ADR-0010): reads pollen off the path, learns each route's and key's usual, raises anomalies and sets light targeted rules on the doors.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/cell-kit": "*",
+    "@hive/contracts": "*",
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
+    "yaml": "^2.9.1"
+  }
+}

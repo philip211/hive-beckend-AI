@@ -1,0 +1,27 @@
+{
+  "name": "@hive/entrance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The entrance (леток): the handshake every frontend starts with (POST /v1/hello → Welcome), then data, sign-in and server functions.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hive/cell-kit": "*",
+    "@hive/contracts": "*",
+    "@hive/data": "*",
+    "@hive/door": "*",
+    "@nats-io/transport-node": "^3.5.0",
+    "pg": "^8.23.1",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@hive/client": "*"
+  },
+  "exports": {
+    "./contract": "./src/contract.ts"
+  }
+}

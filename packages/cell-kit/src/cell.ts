@@ -1,4 +1,7 @@
 import {
+  POLLEN_EVERY_MS,
+  POLLEN_HEADER,
+  routeKey,
   CellManifest,
   CellRegistered,
   CellVitalsReported,
@@ -11,12 +14,14 @@ import {
 } from '@hive/contracts'
 import { compileCheck } from '@hive/contracts/validate'
 import { PermissionViolationError, type NatsConnection } from '@nats-io/transport-node'
+import { timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Static, TObject } from 'typebox'
 import { publishEvent, publishSignal } from './bus.ts'
 import { createLog, type Log } from './log.ts'
 import { createMetrics, type Metrics } from './metrics.ts'
 import { createVitals, type Vitals } from './vitals.ts'
+import { createPollenCounter, pollenSecret, publishPollen, requestContext, verifyMarker } from './pollen.ts'
 
 /**
  * The frame of every cell. It validates the manifest, gives the instance its identity
@@ -30,6 +35,11 @@ import { createVitals, type Vitals } from './vitals.ts'
  *
  * Lifecycle: starting → warming (until readiness passes) → active → draining → stopped. The canary
  * stage and quarantine are set from outside, by the orchestrator and hygiene.
+ *
+ * Pollen (ADR-0010): a request carries the door's signed marker (x-hive-pollen). The instance counts each
+ * one by the marker's route and key, with the database rows it took (db.ts), and sends a summary every
+ * 5 s on core NATS (hive.sys.pollen.<app>.<cell>). A request without a valid marker is counted as
+ * `unsigned`, by its own route: it came past the door, or with a forged marker.
  *
  * On SIGTERM the cell drains: it turns unready, waits for the load balancer to notice, reports its
  * last vitals, then runs its cleanups in reverse order (consumers before the bus, the bus before the
@@ -76,6 +86,22 @@ const withTimeout = <Result>(promise: Promise<Result>, ms: number, what: string)
 const randomInstance = () => Array.from(globalThis.crypto.getRandomValues(new Uint8Array(2)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
 const SERVICE_PATHS = new Set(['/health/live', '/health/ready', '/metrics', '/manifest'])
+/**
+ * The supervisor's own paths (POST, with x-hive-supervisor: the token it gave the instance in
+ * HIVE_SUPERVISOR_TOKEN): /_hive/supervise adopts the instance or says the supervisor is still there,
+ * /_hive/shutdown asks it to drain. An orchestrator that starts again uses them for the instances the
+ * last one left running, since it has no IPC channel to them. Doors refuse these paths from outside.
+ */
+export const SUPERVISOR_PATH = '/_hive/'
+export const SUPERVISOR_HEADER = 'x-hive-supervisor'
+/** How long an instance whose supervisor is gone keeps serving, waiting to be adopted, before it drains. */
+const ORPHAN_MS = Number(process.env.HIVE_ORPHAN_MS ?? 10 * 60_000)
+
+const sameToken = (expected: string, given: unknown) => {
+  if (!expected || typeof given !== 'string') return false
+  const [a, b] = [Buffer.from(expected), Buffer.from(given)]
+  return a.length === b.length && timingSafeEqual(a, b)
+}
 
 export const createCell = ({
   manifest,
@@ -119,8 +145,22 @@ export const createCell = ({
   const denied = metrics.counter('denied_actions_total', 'Actions outside the manifest refused by the broker')
   let state: CellState = 'starting'
   let stopping: Promise<void> | null = null
+  const supervisorToken = process.env.HIVE_SUPERVISOR_TOKEN ?? ''
+  /** Set while the supervisor is gone: the instance drains when it runs out, unless a supervisor comes first. */
+  let orphanTimer: NodeJS.Timeout | null = null
+  const orphan = () => {
+    if (orphanTimer) clearTimeout(orphanTimer)
+    orphanTimer = setTimeout(() => {
+      log.warn('no supervisor came back, draining', { orphanMs: ORPHAN_MS })
+      onSignal('SIGTERM')
+    }, ORPHAN_MS)
+    orphanTimer.unref()
+  }
   let bus: NatsConnection | null = null
   let vitalsTimer: NodeJS.Timeout | null = null
+  let pollenTimer: NodeJS.Timeout | null = null
+  const secret = pollenSecret()
+  const pollen = createPollenCounter({ app: manifest.app, cell: name, source: 'instance', from: instance, sloMs: manifest.slo.p95Ms })
 
   const runChecks = async () => {
     const results = await Promise.all(
@@ -156,22 +196,44 @@ export const createCell = ({
     }
   }
 
+  // A registration the bus did not take (NATS restarting, its config being reloaded) is tried again with
+  // every vitals report, until the hive has it: a cell the hive does not know is invisible to it.
+  let registered = false
+  let registerFailures = 0
   const register = async () => {
-    if (!bus) return
+    if (!bus || bus.isClosed() || registered) return
     try {
       await publishEvent(bus, CellRegistered, CellRegistered.create({ instance, manifest, startedAt: new Date().toISOString() }, { source }))
-      log.info('registered', { topic: CellRegistered.type })
+      registered = true
+      log.info('registered', { topic: CellRegistered.type, ...(registerFailures ? { afterFailures: registerFailures } : {}) })
     } catch (error) {
-      log.error('registration failed', { error })
+      registerFailures += 1
+      if (registerFailures === 1) log.error('registration failed, will retry with every vitals report', { error })
+      else log.debug('registration failed again', { error, failures: registerFailures })
     }
   }
 
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://cell')
-    const done = SERVICE_PATHS.has(url.pathname) ? null : vitals.begin()
+    if (url.pathname.startsWith(SUPERVISOR_PATH)) return supervise(request, response, url.pathname)
+    const service = SERVICE_PATHS.has(url.pathname)
+    const done = service ? null : vitals.begin()
+    const marker = service ? null : verifyMarker(secret, request.headers[POLLEN_HEADER])
+    const context = { rows: 0 }
+    const started = performance.now()
+    if (!service && !marker) pollen.unsigned()
     response.on('finish', () => {
-      requests.inc({ path: SERVICE_PATHS.has(url.pathname) ? url.pathname : 'app', status: String(response.statusCode) })
+      requests.inc({ path: service ? url.pathname : 'app', status: String(response.statusCode) })
       done?.(response.statusCode < 500)
+      if (service) return
+      pollen.record({
+        route: marker?.route ?? routeKey(request.method, request.url),
+        key: marker?.key ?? 'unsigned',
+        trace: marker?.trace ?? '0'.repeat(32),
+        status: response.statusCode,
+        ms: performance.now() - started,
+        rows: context.rows,
+      })
     })
     try {
       if (request.method === 'GET' && url.pathname === '/health/live') return json(response, 200, { ok: true, state })
@@ -186,8 +248,11 @@ export const createCell = ({
       }
       if (request.method === 'GET' && url.pathname === '/manifest') return json(response, 200, manifest)
       if (!serving()) return json(response, 503, { error: `cell is ${state}` })
-      for (const route of routes) if (await route(request, response, url)) return
-      json(response, 404, { error: 'not found' })
+      const handled = await requestContext.run(context, async () => {
+        for (const route of routes) if (await route(request, response, url)) return true
+        return false
+      })
+      if (!handled) json(response, 404, { error: 'not found' })
     } catch (error) {
       log.error('request failed', { error, path: url.pathname })
       if (!response.headersSent) json(response, 500, { error: 'internal error' })
@@ -195,11 +260,36 @@ export const createCell = ({
     }
   })
 
+  /** The supervisor's paths: answered only to the token the instance was started with. */
+  const supervise = (request: IncomingMessage, response: ServerResponse, path: string) => {
+    request.resume()
+    if (request.method !== 'POST' || !sameToken(supervisorToken, request.headers[SUPERVISOR_HEADER])) return json(response, 404, { error: 'not found' })
+    if (path === `${SUPERVISOR_PATH}supervise`) {
+      // an orphan is adopted, and every later call says the new supervisor is still there
+      if (orphanTimer) {
+        if (!adopted) log.info('adopted by a new supervisor')
+        adopted = true
+        orphan()
+      }
+      return json(response, 200, { instance, pid: process.pid, state, cell: manifest.id })
+    }
+    if (path === `${SUPERVISOR_PATH}shutdown`) {
+      json(response, 202, { instance, state: 'draining' })
+      onSignal('SIGTERM')
+      return
+    }
+    return json(response, 404, { error: 'not found' })
+  }
+  let adopted = false
+
   const stop = (reason = 'stop') => {
     stopping ??= (async () => {
       setState('draining')
+      if (orphanTimer) clearTimeout(orphanTimer)
       log.info('draining', { reason, drainMs })
       if (vitalsTimer) clearInterval(vitalsTimer)
+      if (pollenTimer) clearInterval(pollenTimer)
+      publishPollen(bus, pollen.take(), source)
       await reportVitals()
       await new Promise((resolve) => setTimeout(resolve, drainMs))
       for (const { name: cleanupName, cleanup } of [...cleanups].reverse()) {
@@ -218,6 +308,7 @@ export const createCell = ({
   }
 
   const onSignal = (signal: NodeJS.Signals) => {
+    if (stopping) return
     const deadline = setTimeout(() => {
       log.error('shutdown took too long, exiting', { shutdownTimeoutMs })
       exit(1)
@@ -266,12 +357,33 @@ export const createCell = ({
           setState('warming')
           process.once('SIGTERM', onSignal)
           process.once('SIGINT', onSignal)
+          // A supervisor (the orchestrator) asks for a drain over IPC: on Windows a signal kills outright.
+          if (process.send) {
+            const onMessage = (message: unknown) => {
+              if (message !== 'shutdown') return
+              process.off('message', onMessage)
+              onSignal('SIGTERM')
+            }
+            process.on('message', onMessage)
+            process.once('disconnect', () => {
+              // the supervisor's end of stdout and stderr is gone with it: a log line must not end the process
+              for (const stream of [process.stdout, process.stderr]) stream.on('error', () => undefined)
+              // started without a token, nobody can adopt it: it drains as before
+              if (!supervisorToken) return onSignal('SIGTERM')
+              // the entrance keeps routing to it from the last table: it keeps serving and waits for the next supervisor
+              adopted = false
+              log.warn('supervisor gone: serving on, waiting to be adopted', { orphanMs: ORPHAN_MS })
+              orphan()
+            })
+          }
           const address = server.address()
           const actual = typeof address === 'object' && address ? address.port : port
           log.info('cell started', { port: actual, source, class: manifest.class, emits: manifest.emits.map((entry) => entry.subject) })
           void register().then(reportVitals)
-          vitalsTimer = setInterval(() => void reportVitals(), vitalsEveryMs)
+          vitalsTimer = setInterval(() => void register().then(reportVitals), vitalsEveryMs)
           vitalsTimer.unref()
+          pollenTimer = setInterval(() => publishPollen(bus, pollen.take(), source), POLLEN_EVERY_MS)
+          pollenTimer.unref()
           resolve({ port: actual })
         })
       }),

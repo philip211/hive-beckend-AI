@@ -3,16 +3,21 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Developer commands: npm run hive -- up | dev | status | down | config | infra-config.",
+  "description": "Developer commands: npm run hive -- install | up | dev | status | down | config | infra-config | scan | codegen | backup.",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node hive.ts config"
+    "test": "node hive.ts config && node --test install.test.ts backupKeys.test.ts postgresConfig.test.ts natsConfig.test.ts loadtest/stats.test.ts",
+    "test:int": "node --test noisy.int.test.ts"
   },
   "dependencies": {
     "@hive/cell-kit": "*",
     "@hive/cell-orders": "*",
     "@hive/cell-receipts": "*",
     "@hive/contracts": "*",
+    "@hive/data": "*",
+    "@hive/entrance": "*",
+    "@hive/keeper": "*",
+    "@hive/scan": "*",
     "@nats-io/jetstream": "^3.5.0",
     "yaml": "^2.9.1"
   }

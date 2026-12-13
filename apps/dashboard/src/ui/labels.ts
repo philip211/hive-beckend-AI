@@ -1,13 +1,18 @@
 import type { ConnectionState, HiveEvent, HiveEventKind } from '../state/hiveStore'
 import type {
   Breaker,
+  CellEventKind,
+  CellEventOrigin,
   CellStatus,
   CellTier,
   HiveCell,
   LadderStep,
   QuorumCheckKey,
   QuorumCheckState,
+  ForecastSource,
   RolloutStage,
+  StorageChangeStatus,
+  StorageCheckKey,
   ThreatLevel,
 } from '@hive/contracts'
 
@@ -15,11 +20,18 @@ import type {
 
 export const CONNECTION_LABEL: Record<ConnectionState, string> = {
   connecting: 'Подключаемся к улью',
-  live: 'В эфире',
-  mock: 'Демо-сценарий',
+  live: 'Живой улей',
+  mock: 'Демо-сценарий в браузере',
   reconnecting: 'Связь потеряна, переподключаемся',
   incompatible: 'Улей говорит на новой версии протокола, обновите дашборд',
 }
+
+/** A stream that plays a script is connected, but it is not a real hive. */
+export const SCRIPTED_STREAM_LABEL = 'Демо-поток с сервера'
+
+/** What the badge says: a live connection is a real hive only if no scenario is playing. */
+export const sourceLabel = (connection: ConnectionState, scripted: boolean) =>
+  connection === 'live' && scripted ? SCRIPTED_STREAM_LABEL : CONNECTION_LABEL[connection]
 
 export const STATUS_LABEL: Record<CellStatus, string> = {
   active: 'Работает',
@@ -62,7 +74,8 @@ export const CHECK_LABEL: Record<QuorumCheckKey, string> = {
   policy: 'Политика стражи',
   'dry-run': 'Сухой прогон на копии',
   reviewer: 'Второй проверяющий',
-  canary: 'Канарейка на 5% трафика',
+  human: 'Подтверждение человека',
+  canary: 'Канарейка на части трафика',
 }
 
 export const CHECK_STATE_LABEL: Record<QuorumCheckState, string> = {
@@ -76,6 +89,23 @@ export const BREAKER_LABEL: Record<Breaker['state'], string> = {
   closed: 'замкнут',
   open: 'разомкнут',
   'half-open': 'пробует снова',
+}
+
+/** Kinds of line in the cell terminal. */
+export const FEED_KIND_LABEL: Record<CellEventKind, string> = {
+  vitals: 'вектор',
+  signal: 'сигнал',
+  decision: 'решение',
+  lifecycle: 'жизнь',
+  error: 'ошибка',
+  request: 'запрос',
+}
+
+/** Where the record behind a terminal line came from. */
+export const FEED_ORIGIN_LABEL: Record<CellEventOrigin, string> = {
+  bus: 'CloudEvent с шины, как сота его опубликовала',
+  stream: 'Вывод hive.stream из сигнальных векторов соты',
+  simulation: 'Демо: запись сгенерирована сценарием',
 }
 
 /** Tone of an event's marker in the feed. */
@@ -95,11 +125,15 @@ export const EVENT_TONE: Record<HiveEventKind, 'ember' | 'honey' | 'glacier' | '
   'plan-proposed': 'frost',
   'plan-approved': 'frost',
   'plan-rejected': 'ember',
+  'plan-applied': 'glacier',
+  'forecast-checked': 'frost',
+  'plan-reverted': 'ember',
   'stop-signal': 'honey',
   'breaker-open': 'ember',
   'breaker-closed': 'glacier',
   'swarm-started': 'honey',
   'swarm-settled': 'honey',
+  anomaly: 'ember',
 }
 
 /** One feed line: an optional subject (a cell name, shown bold) and the rest of the sentence. */
@@ -139,6 +173,12 @@ export const describeEvent = (event: HiveEvent, cells: Record<string, HiveCell>)
       return { text: `План принят кворумом: ${detail}` }
     case 'plan-rejected':
       return { text: `План отклонён: ${detail}` }
+    case 'plan-applied':
+      return { text: `Оркестратор применил план: ${detail}` }
+    case 'forecast-checked':
+      return { text: `Кворум проверил прогноз матки: ${detail}` }
+    case 'plan-reverted':
+      return { text: `Оркестратор откатил план: ${detail}` }
     case 'stop-signal':
       return { text: `Стоп-сигнал: конкурирующий план «${detail}» остановлен` }
     case 'breaker-open':
@@ -149,5 +189,39 @@ export const describeEvent = (event: HiveEvent, cells: Record<string, HiveCell>)
       return { text: `Роение: «${detail}» переезжает в собственный улей` }
     case 'swarm-settled':
       return { text: `Рой осел: у «${detail}» свой улей, общий разгружен` }
+    case 'anomaly':
+      return { text: `Стража: ${detail}` }
   }
+}
+
+/** Storage evolution (ADR-0009). */
+export const STORAGE_STATUS_LABEL: Record<StorageChangeStatus, string> = {
+  advised: 'совет',
+  checking: 'проверяется',
+  waiting: 'ждёт человека',
+  applied: 'применено',
+  'rolled-back': 'откатили',
+  rejected: 'отклонено',
+}
+
+export const STORAGE_CHECK_LABEL: Record<StorageCheckKey, string> = {
+  'auto-rollback': 'Автооткат при ухудшении',
+  'hypothetical-index': 'Гипотетический индекс',
+  'masked-copy': 'Маскированная копия',
+  'traffic-replay': 'Прогон записанного трафика',
+  'client-compat': 'Совместимость клиентов',
+  human: 'Решение человека',
+}
+
+export const FORECAST_SOURCE_LABEL: Record<ForecastSource, string> = {
+  rule: 'оценка правила',
+  planner: 'оценка планировщика',
+  replay: 'по прогону трафика',
+  copy: 'замер на маскированной копии',
+}
+
+/** The same line as one sentence, for places that show plain text: notifications, the palette, plan history. */
+export const eventSentence = (event: HiveEvent, cells: Record<string, HiveCell>) => {
+  const { subject, text } = describeEvent(event, cells)
+  return subject ? `${subject} ${text}` : text
 }

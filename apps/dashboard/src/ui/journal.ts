@@ -21,6 +21,7 @@ const TOPIC_OF: Record<HiveEventKind, Exclude<JournalTopic, 'all'>> = {
   'breaker-closed': 'failures',
   tremble: 'mechanisms',
   alarm: 'mechanisms',
+  anomaly: 'mechanisms',
   winter: 'mechanisms',
   spring: 'mechanisms',
   'stop-signal': 'mechanisms',
@@ -32,6 +33,9 @@ const TOPIC_OF: Record<HiveEventKind, Exclude<JournalTopic, 'all'>> = {
   'plan-proposed': 'queen',
   'plan-approved': 'queen',
   'plan-rejected': 'queen',
+  'plan-applied': 'queen',
+  'forecast-checked': 'queen',
+  'plan-reverted': 'queen',
 }
 
 export const topicOf = (kind: HiveEventKind) => TOPIC_OF[kind]

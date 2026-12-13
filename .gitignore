@@ -7,3 +7,9 @@ coverage
 .env.*
 !.env.example
 .claude/settings.local.json
+
+# load runs: requests, journal and report of tools/loadtest
+.runs/
+
+# the orchestrator's registry of running instances (tokens): apps/orchestrator/src/registry.ts
+.hive/

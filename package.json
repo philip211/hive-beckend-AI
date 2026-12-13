@@ -11,13 +11,18 @@
   ],
   "scripts": {
     "dev": "turbo run dev --filter=@hive/dashboard",
+    "console": "node tools/console.ts",
     "stream": "npm run start -w @hive/stream",
+    "stream:live": "npm run live -w @hive/stream",
     "stress": "npm run stress -w @hive/stream",
+    "entrance": "npm run start -w @hive/entrance",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:integration": "turbo run test:integration",
-    "hive": "node tools/hive.ts"
+    "hive": "node tools/hive.ts",
+    "loadtest": "node tools/loadtest/run.ts",
+    "loadtest:report": "node tools/loadtest/report.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
