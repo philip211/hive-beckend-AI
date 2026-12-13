@@ -3,7 +3,7 @@
 Сфера из шестигранных сот: каждая сота соответствует одной соте бэкенда и светится, когда та работает.
 Стек: React + TypeScript + Vite, three.js через React Three Fiber, drei, Bloom из @react-three/postprocessing, Zustand.
 
-Дашборд живёт в монорепозитории (корневой [README](../../README.md)); команды запускаются из корня.
+Дашборд живёт в монорепозитории (корневой [README](../../README.ru.md)); команды запускаются из корня.
 
 ```powershell
 npm install
