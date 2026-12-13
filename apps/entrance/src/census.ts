@@ -1,4 +1,5 @@
 import type { Platform } from '@hive/contracts'
+import { timed } from './stalls.ts'
 
 /**
  * The census: who has connected, by app, platform, SDK version and frontend version. The compatibility
@@ -166,7 +167,7 @@ export const openCensus = async ({ db, log = () => {}, flushEveryMs = 2_000, max
     dropped = 0
   }
   const flush = () => (flushing ??= write().finally(() => (flushing = null)))
-  const timer = setInterval(() => void flush(), flushEveryMs)
+  const timer = setInterval(timed('census flush', () => void flush()), flushEveryMs)
   timer.unref()
 
   return {

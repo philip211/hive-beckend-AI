@@ -25,6 +25,10 @@ export type Instance = {
   stop: () => Promise<void>
   /** Settles when the process exits, for whatever reason. */
   exited: Promise<void>
+  /** Writes down that the instance is a canary's (or no longer), so the next orchestrator knows (registry.ts). */
+  mark?: (trial: 'canary' | 'held' | null) => void
+  /** What an adopted instance was marked by the orchestrator before: a canary's, its window and verdict lost. */
+  trial?: 'canary' | 'held'
 }
 
 export type Runner = () => Promise<Instance>
@@ -133,11 +137,29 @@ export const createPool = ({
     /**
      * Instances the supervisor before this one left running (registry.ts), checked ready: they serve at
      * once, before any new one is started, and an adopted one that exits is replaced like any other.
+     *
+     * A canary's instance is not taken for an ordinary one: its window and verdict went with the old
+     * orchestrator, so the trial goes back as an abort would take it. An added canary is stopped (it never
+     * counted toward the cell); a held one returns to rotation. The quorum asks for the canary again if
+     * the plan is still open.
      */
-    adopt: (instances: Instance[]) => {
-      for (const instance of instances) void instance.exited.then(() => lost(instance))
-      serving = [...serving, ...instances]
+    adopt: async (instances: Instance[]) => {
+      const back: Instance[] = []
+      for (const instance of instances) {
+        if (instance.trial === 'canary') {
+          log(`${name}#${instance.id} was a canary when the last orchestrator went: its verdict is lost, so it is taken back (stopped); the quorum asks again if the plan is open`)
+          back.push(instance)
+          continue
+        }
+        if (instance.trial === 'held') {
+          log(`${name}#${instance.id} was held out of rotation for a canary when the last orchestrator went: back in rotation`)
+          instance.mark?.(null)
+        }
+        void instance.exited.then(() => lost(instance))
+        serving = [...serving, instance]
+      }
       route()
+      await Promise.all(back.map(retire))
     },
     /** Brings the cell up to `count` instances at start, the adopted ones counted. */
     start: async (count: number) => {
@@ -182,12 +204,14 @@ export const createPool = ({
           return { applied: false, reason: `новый экземпляр ${name} не стал готов за ${readyTimeoutMs / 1000} с: канарейки нет, остаётся ${from}` }
         }
         trial = { kind: 'added', instance: added, share, from, to, lost: false }
+        added.mark?.('canary')
         route()
         return { applied: true, instance: added.id, reason: `${name}#${added.id} готов и получает ${Math.round(share * 100)}% запросов` }
       }
       const held = serving[serving.length - 1]!
       serving = serving.slice(0, -1)
       trial = { kind: 'held', instance: held, share, from, to, lost: false }
+      held.mark?.('held')
       route()
       return { applied: true, instance: held.id, reason: `${name}#${held.id} выведен из ротации, но работает: остальные несут всю нагрузку` }
     },
@@ -203,6 +227,7 @@ export const createPool = ({
             return { applied: false, reason: `канарейка ${name}#${running.instance.id} упала до вердикта: остаётся ${running.from}` }
           }
           serving = [...serving, running.instance]
+          running.instance.mark?.(null)
           route()
           return { applied: true, reason: `${name}: ${running.from} → ${running.to}, канарейка ${running.instance.id} получает полную долю` }
         }
@@ -230,6 +255,7 @@ export const createPool = ({
           return `${name}: выведенный экземпляр ${running.instance.id} упал, запускаю замену`
         }
         serving = [...serving, running.instance]
+        running.instance.mark?.(null)
         route()
         return `${name}: экземпляр ${running.instance.id} вернулся в ротацию, остаётся ${running.from}`
       } finally {

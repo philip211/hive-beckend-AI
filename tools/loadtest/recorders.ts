@@ -10,10 +10,14 @@
  *   Postgres, PgBouncer, NATS apart. Windows does not give the Docker VM's own processor time.
  * - log: new lines of the `hive dev` log, for what is not on the bus (the fronts' admission, the cache).
  * And once, before and after: what else on the machine took the processor (topProcesses).
+ *
+ * Processes are read from PowerShell on Windows and from /proc on Linux (a server, ADR-0010: the same
+ * seed on both to compare); on Linux the containers' processes are the machine's own, so there is no
+ * Docker VM line: Postgres, PgBouncer and NATS come from docker stats on both.
  */
 import { connect } from '@nats-io/transport-node'
 import { spawn, execFile } from 'node:child_process'
-import { closeSync, openSync, readSync, statSync, type WriteStream } from 'node:fs'
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync, type WriteStream } from 'node:fs'
 import { cpus } from 'node:os'
 import { createInterface } from 'node:readline'
 import pg from 'pg'
@@ -54,7 +58,7 @@ export const roleOf = (proc: Proc, all: Map<number, Proc>, self: number, heapRol
   const { cmd } = proc
   // a cell instance: started by the orchestrator with the cell's heap ceiling and env file
   const isCell = (p: Proc) => p.cmd.includes('--env-file') && p.cmd.includes('--max-old-space-size')
-  const isOrchestrator = (p: Proc) => p.cmd.includes('--watch-cells') || [...all.values()].some((child) => child.ppid === p.pid && isCell(child))
+  const isOrchestrator = (p: Proc) => p.cmd.includes('--watch-cells') || /apps[\\/]orchestrator[\\/]src[\\/]main\.ts/.test(p.cmd) || [...all.values()].some((child) => child.ppid === p.pid && isCell(child))
   if (proc.pid === self) return 'generator'
   if (isOrchestrator(proc)) return 'orchestrator'
   const parent = all.get(proc.ppid)
@@ -62,9 +66,17 @@ export const roleOf = (proc: Proc, all: Map<number, Proc>, self: number, heapRol
     const heap = /--max-old-space-size=(\d+)/.exec(cmd)?.[1]
     return `cell:${(heap && heapRoles[heap]) ?? 'unknown'}`
   }
-  if (/apps[\\/]stream/.test(cmd)) return 'stream'
-  if (/apps[\\/]entrance/.test(cmd)) return 'entrance'
+  // started as a workspace script (npm run entrance → npm run start -w @hive/entrance → node src/main.ts in
+  // apps/entrance), its own command line names no folder: an ancestor npm names the workspace
+  const workspace = (name: string) => {
+    for (let p = parent, hops = 0; p && hops < 6; p = all.get(p.ppid), hops++) if (p.cmd.includes(`@hive/${name}`)) return true
+    return false
+  }
+  if (/apps[\\/]stream/.test(cmd) || workspace('stream')) return 'stream'
+  if (/apps[\\/]entrance/.test(cmd) || workspace('entrance')) return 'entrance'
   if (cmd.includes('vite')) return 'console'
+  // a server's services (systemd): node with the full path of the service's main.ts
+  if (/apps[\\/](queen|quorum|collector|keeper|guard)[\\/]src[\\/]main\.ts/.test(cmd)) return 'services'
   // queen, quorum, collector, keeper: `node src/main.ts`, or `node --watch src/main.ts` and the real one as its child
   if (/^\S*node(\.exe)?"?\s+src[\\/]main\.ts/.test(cmd.trim()) || (parent?.cmd.includes('--watch') && /src[\\/]main\.ts/.test(cmd))) return 'services'
   return 'other'
@@ -75,9 +87,60 @@ const powershell = (script: string) =>
     execFile('powershell', ['-NoProfile', '-Command', script], { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => (error ? reject(error) : resolve(stdout))),
   )
 
+const LINUX = process.platform === 'linux'
+
+/** Linux: clock ticks a second and the page size, for /proc's processor times and resident memory. */
+const getconf = (name: string) => new Promise<number>((done) => execFile('getconf', [name], (error, out) => done(error ? Number.NaN : Number(out.trim()))))
+let clockTicks = 100
+let pageBytes = 4096
+const linuxReady = LINUX
+  ? Promise.all([getconf('CLK_TCK'), getconf('PAGESIZE')]).then(([ticks, page]) => {
+      if (ticks > 0) clockTicks = ticks
+      if (page > 0) pageBytes = page
+    })
+  : Promise.resolve()
+
+export type ProcStat = { pid: number; ppid: number; comm: string; cpuMs: number; rssBytes: number }
+/** One /proc/<pid>/stat line: the name may hold spaces and parentheses, so fields are counted from the last ')'. */
+export const parseStat = (pid: number, text: string, ticks = clockTicks, page = pageBytes): ProcStat => {
+  const open = text.indexOf('(')
+  const close = text.lastIndexOf(')')
+  // after the name: state (field 3), ppid (4), … utime (14), stime (15), … rss in pages (24)
+  const fields = text.slice(close + 2).split(' ')
+  return { pid, comm: text.slice(open + 1, close), ppid: Number(fields[1]), cpuMs: ((Number(fields[11]) + Number(fields[12])) * 1000) / ticks, rssBytes: Number(fields[21]) * page }
+}
+const readStat = (pid: number): ProcStat | null => {
+  try {
+    return parseStat(pid, readFileSync(`/proc/${pid}/stat`, 'utf8'))
+  } catch {
+    return null // gone meanwhile
+  }
+}
+const procPids = () => readdirSync('/proc').filter((name) => /^\d+$/.test(name)).map(Number)
+const cmdlineOf = (pid: number) => {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' ')
+  } catch {
+    return ''
+  }
+}
+
+/** Linux: every process (to walk from a node to its parents), with its command line. */
+const listLinux = async (): Promise<Map<number, Proc>> => {
+  await linuxReady
+  const all = new Map<number, Proc>()
+  for (const pid of procPids()) {
+    const stat = readStat(pid)
+    if (stat) all.set(pid, { pid, ppid: stat.ppid, cmd: cmdlineOf(pid) || stat.comm })
+  }
+  return all
+}
+
+/** node processes, and the cmd.exe npm puts between a script and its node (to walk from one to the other). */
 const listNode = async (): Promise<Map<number, Proc>> => {
+  if (LINUX) return listLinux()
   const out = await powershell(
-    "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | ForEach-Object { '{0}\t{1}\t{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }",
+    "Get-CimInstance Win32_Process -Filter \"Name='node.exe' OR Name='cmd.exe'\" | ForEach-Object { '{0}\t{1}\t{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }",
   )
   const all = new Map<number, Proc>()
   for (const line of out.split(/\r?\n/)) {
@@ -108,32 +171,18 @@ export const recordCpu = async (write: Journal, heapRoles: Record<string, string
         listedAt = Date.now()
       })
   }
-  // one long-lived PowerShell: each second the processor time so far of every node and of the Docker VM
-  const child = spawn(
-    'powershell',
-    [
-      '-NoProfile',
-      '-Command',
-      "while ($true) { $t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $p = Get-Process -Name node,vmmemWSL,vmmem -ErrorAction SilentlyContinue | ForEach-Object { '{0}:{1}:{2}:{3}' -f $_.Id, $_.ProcessName, [math]::Round($_.TotalProcessorTime.TotalMilliseconds), $_.WorkingSet64 }; [Console]::Out.WriteLine(\"$t \" + ($p -join ' ')); [Console]::Out.Flush(); Start-Sleep -Milliseconds 1000 }",
-    ],
-    { stdio: ['ignore', 'pipe', 'ignore'] },
-  )
   let before: { t: number; cpu: Map<number, number>; machine: ReturnType<typeof machineTimes> } | null = null
   const cores = cpus().length
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    const [stamp, ...items] = line.trim().split(' ')
-    const t = Number(stamp)
-    if (!Number.isFinite(t)) return
+  type Sample = { pid: number; name: string; ms: number; bytes: number }
+  const onSample = (t: number, items: Sample[]) => {
     const cpu = new Map<number, number>()
     const memory = new Map<number, number>()
     const names = new Map<number, string>()
-    for (const item of items) {
-      const [pid, name, ms, ws] = item.split(':')
-      if (!pid) continue
-      if (name === 'node' && !procs.has(Number(pid))) relist()
-      cpu.set(Number(pid), Number(ms))
-      memory.set(Number(pid), Number(ws))
-      names.set(Number(pid), name ?? '')
+    for (const { pid, name, ms, bytes } of items) {
+      if (name === 'node' && !procs.has(pid)) relist()
+      cpu.set(pid, ms)
+      memory.set(pid, bytes)
+      names.set(pid, name)
     }
     const machine = machineTimes()
     if (before) {
@@ -157,6 +206,55 @@ export const recordCpu = async (write: Journal, heapRoles: Record<string, string
       write({ src: 'cpu', machine: Number(busy.toFixed(3)), cores, roles })
     }
     before = { t, cpu, machine }
+  }
+
+  if (LINUX) {
+    // each second: the node processes' processor time from /proc; a pid is looked at once, when it appears
+    await linuxReady
+    const checked = new Set<number>()
+    const nodes = new Set<number>()
+    const timer = setInterval(() => {
+      const alive = procPids()
+      for (const pid of alive) {
+        if (checked.has(pid)) continue
+        checked.add(pid)
+        if (readStat(pid)?.comm === 'node') nodes.add(pid)
+      }
+      if (checked.size > alive.length * 2) {
+        const now = new Set(alive)
+        for (const pid of checked) if (!now.has(pid)) checked.delete(pid)
+      }
+      const items: Sample[] = []
+      for (const pid of nodes) {
+        const stat = readStat(pid)
+        if (!stat) nodes.delete(pid)
+        else items.push({ pid, name: 'node', ms: stat.cpuMs, bytes: stat.rssBytes })
+      }
+      onSample(Date.now(), items)
+    }, 1_000)
+    return async () => clearInterval(timer)
+  }
+
+  // one long-lived PowerShell: each second the processor time so far of every node and of the Docker VM
+  const child = spawn(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      "while ($true) { $t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $p = Get-Process -Name node,vmmemWSL,vmmem -ErrorAction SilentlyContinue | ForEach-Object { '{0}:{1}:{2}:{3}' -f $_.Id, $_.ProcessName, [math]::Round($_.TotalProcessorTime.TotalMilliseconds), $_.WorkingSet64 }; [Console]::Out.WriteLine(\"$t \" + ($p -join ' ')); [Console]::Out.Flush(); Start-Sleep -Milliseconds 1000 }",
+    ],
+    { stdio: ['ignore', 'pipe', 'ignore'] },
+  )
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const [stamp, ...items] = line.trim().split(' ')
+    const t = Number(stamp)
+    if (!Number.isFinite(t)) return
+    const samples: Sample[] = []
+    for (const item of items) {
+      const [pid, name, ms, ws] = item.split(':')
+      if (pid) samples.push({ pid: Number(pid), name: name ?? '', ms: Number(ms), bytes: Number(ws) })
+    }
+    onSample(t, samples)
   })
   return async () => {
     child.kill()
@@ -283,6 +381,21 @@ export const topProcesses = async (heapRoles: Record<string, string>, limit = 10
   await new Promise((done) => setTimeout(done, 3_000))
   const after = machineTimes()
   const procs = await listNode()
+  if (LINUX) {
+    // the same 3 s again, every process, from /proc
+    const first = new Map(procPids().flatMap((pid) => (readStat(pid) ? [[pid, readStat(pid)!.cpuMs] as const] : [])))
+    await new Promise((done) => setTimeout(done, 3_000))
+    const processes = procPids()
+      .flatMap((pid) => {
+        const stat = readStat(pid)
+        const was = first.get(pid)
+        if (!stat || was === undefined || stat.cpuMs <= was) return []
+        const proc = procs.get(pid)
+        return [{ name: stat.comm === 'node' && proc ? `node (${roleOf(proc, procs, process.pid, heapRoles)})` : stat.comm, pid, cores: Number(((stat.cpuMs - was) / 3000).toFixed(3)) }]
+      })
+      .sort((a, b) => b.cores - a.cores)
+    return { machine: Number(((after.busy - busy.busy) / Math.max(1, after.all - busy.all)).toFixed(3)), top: processes.slice(0, limit) }
+  }
   const out = await powershell(
     "$a=@{}; Get-Process | ForEach-Object { try { $a[$_.Id]=$_.TotalProcessorTime.TotalMilliseconds } catch {} }; Start-Sleep -Seconds 3; Get-Process | ForEach-Object { try { $d=$_.TotalProcessorTime.TotalMilliseconds - $a[$_.Id]; if ($d -gt 0) { '{0}\t{1}\t{2}' -f $_.ProcessName, $_.Id, [math]::Round($d/3000,3) } } catch {} }",
   )

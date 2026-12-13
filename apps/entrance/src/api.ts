@@ -18,6 +18,7 @@ import {
   type HiveConfig,
 } from '@hive/contracts'
 import { compileCheck } from '@hive/contracts/validate'
+import { clientAddress } from '@hive/door'
 import { createQuota, type Quota } from './quota.ts'
 import {
   assertRead,
@@ -472,7 +473,7 @@ export const createApi = (options: ApiOptions) => {
       caller = who.caller
       origin = who.origin
     } else if (bucket.read === 'public') {
-      const address = request.socket.remoteAddress ?? 'unknown'
+      const address = clientAddress(request)
       if (!take(`ip:${address}`, PUBLIC_READS_PER_IP)) throw Object.assign(refuse('rate_limited', 'слишком много запросов с одного адреса'), { retryAfter: 1 })
       const known = request.headers.origin
       const app = config().apps[appId]

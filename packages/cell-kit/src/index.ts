@@ -1,6 +1,6 @@
 export { readConfig, type CellConfig } from './config.ts'
 export { createCell, readJson, sendJson, SUPERVISOR_HEADER, SUPERVISOR_PATH, type Cell, type Route } from './cell.ts'
-export { createLog, type Log, type LogFields } from './log.ts'
+export { createLog, HIDDEN, scrub, type Log, type LogFields } from './log.ts'
 export { createMetrics, type Metrics } from './metrics.ts'
 export { createVitals, type Vitals } from './vitals.ts'
 export { inSpan } from './trace.ts'

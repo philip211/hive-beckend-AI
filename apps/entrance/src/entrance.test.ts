@@ -101,6 +101,32 @@ describe('the entrance', () => {
     expect(claims!.exp - claims!.iat).toBe(300)
   })
 
+  it('behind our proxy, refuses a blocked caller by the address it forwarded, and believes no one else’s header', async () => {
+    const blockedAddress = '198.51.100.2'
+    const handled: string[] = []
+    const { url } = await start({
+      cells: {
+        blocked: (address) => address === blockedAddress,
+        health: () => ({}) as never,
+        handle: (request, response, path) => {
+          if (!path.startsWith('/v1/cells/')) return false
+          handled.push(String(request.headers['x-forwarded-for'] ?? ''))
+          response.end('ok')
+          return true
+        },
+      },
+    })
+    const get = (forwarded?: string) => fetch(`${url}/v1/cells/letok/orders/orders`, { headers: forwarded ? { 'x-forwarded-for': forwarded } : {} })
+    // the test connects from 127.0.0.1, a trusted proxy by default: the forwarded address is the caller
+    const refused = await get(`6.6.6.6, ${blockedAddress}`)
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ error: 'blocked' })
+    // the blocked address written by the caller itself, left of the one our proxy saw, is not believed
+    expect((await get(`${blockedAddress}, 203.0.113.5`)).status).toBe(200)
+    expect((await get()).status).toBe(200)
+    expect(handled).toEqual([`${blockedAddress}, 203.0.113.5`, ''])
+  })
+
   it('tells a client whether it was built against the current contract', async () => {
     const { url } = await start()
     const first = (await post(url, helloBody())).body as unknown as Welcome

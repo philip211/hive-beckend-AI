@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PollenLine, PollenSummary } from '@hive/contracts'
-import { createGuard, REPEAT_MS, WARM_WINDOWS } from './guard.ts'
+import { createGuard, IP_BLOCK_SECONDS, REPEAT_MS, WARM_WINDOWS } from './guard.ts'
 
 const line = (fields: Partial<PollenLine> & Pick<PollenLine, 'route' | 'key'>): PollenLine => ({
   requests: 10,
@@ -68,6 +68,22 @@ describe('the guard', () => {
     const guard = createGuard({ act: true, now: () => 1 })
     expect(guard.read(summary(crowd('GET /orders/:id', { requests: 400 })))).toEqual({ anomalies: [], rules: [] })
     expect(guard.read(summary([line({ route: 'GET /orders/:id', key: 'ip:127.0.0.1', requests: 5_000 })]))).toEqual({ anomalies: [], rules: [] })
+  })
+
+  it('treats an address as many people: no limit for a flood, a block only on strong evidence and briefly', () => {
+    const guard = createGuard({ act: true, now: () => 1 })
+    // an office behind one NAT, busy: said, never limited
+    const office = guard.read(summary([...crowd(), line({ route: 'GET /orders/:id', key: 'ip:203.0.113.7', requests: 500 })]))
+    expect(office.anomalies[0]).toMatchObject({ kind: 'flood', key: 'ip:203.0.113.7' })
+    expect(office.rules).toEqual([])
+    // a few misses from an address: weak, not acted on
+    const weak = guard.read(summary([...crowd(), line({ route: 'GET /orders/:id', key: 'ip:198.51.100.1', requests: 80, notFound: 60 })]))
+    expect(weak.anomalies[0]).toMatchObject({ kind: 'enumeration', key: 'ip:198.51.100.1' })
+    expect(weak.rules).toEqual([])
+    // an address doing nothing but walking ids: blocked, for minutes, not a quarter of an hour
+    const strong = guard.read(summary([...crowd(), line({ route: 'GET /orders/:id', key: 'ip:198.51.100.2', requests: 300, notFound: 296 })]))
+    expect(strong.rules[0]).toMatchObject({ action: 'block', key: 'ip:198.51.100.2' })
+    expect(Date.parse(strong.rules[0]!.until) - 1).toBe(IP_BLOCK_SECONDS * 1000)
   })
 
   it('only observes when it may not act', () => {

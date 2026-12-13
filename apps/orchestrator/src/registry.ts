@@ -9,14 +9,22 @@ import { join } from 'node:path'
  *
  * The file is the orchestrator's alone, kept beside the code and out of git (.gitignore); a token in it
  * opens only /_hive/supervise and /_hive/shutdown of one instance on 127.0.0.1.
+ *
+ * It also says where each instance writes its log (log), and which one is a canary's (trial): an instance
+ * added on a share of requests ('canary') or one held out of rotation ('held'). The canary's window and
+ * verdict lived in the orchestrator that is gone, so the next one does not guess them: it takes the canary
+ * back (adopt in pool.ts), and the quorum asks again if the plan is still open.
  */
 
-export type Registered = { id: string; pid: number; port: number; token: string; startedAt: string }
+export type Trial = 'canary' | 'held'
+export type Registered = { id: string; pid: number; port: number; token: string; startedAt: string; log?: string; trial?: Trial }
 
 export type Registry = {
   read: (cellId: string) => Registered[]
   add: (cellId: string, entry: Registered) => void
   remove: (cellId: string, id: string) => void
+  /** Marks an instance as a canary's, or clears the mark (null). */
+  mark: (cellId: string, id: string, trial: Trial | null) => void
 }
 
 export const createRegistry = (dir: string): Registry => {
@@ -42,6 +50,11 @@ export const createRegistry = (dir: string): Registry => {
     remove: (cellId, id) => {
       const entries = read(cellId)
       if (entries.some((known) => known.id === id)) write(cellId, entries.filter((known) => known.id !== id))
+    },
+    mark: (cellId, id, trial) => {
+      const entries = read(cellId)
+      if (!entries.some((known) => known.id === id)) return
+      write(cellId, entries.map((known) => (known.id !== id ? known : trial ? { ...known, trial } : (({ trial: _, ...rest }) => rest)(known))))
     },
   }
 }

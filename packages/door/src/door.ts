@@ -2,6 +2,7 @@ import { Agent, request as forward, type IncomingMessage, type OutgoingHttpHeade
 import { KEY_HEADER, POLLEN_HEADER, routeKey, TRACEPARENT_HEADER } from '@hive/contracts'
 import { createPollenCounter, signMarker, SUPERVISOR_PATH, traceOf, traceparentOf, type PollenCounter } from '@hive/cell-kit'
 import type { Admission } from './admission.ts'
+import { clientAddress } from './address.ts'
 import { createFrontCache, MAX_BODY } from './frontCache.ts'
 import type { RuleTable } from './rules.ts'
 
@@ -70,11 +71,11 @@ const refuse = (response: ServerResponse, status: number, body: unknown, headers
   response.end(JSON.stringify(body))
 }
 
-/** The caller's key: what it states, if it looks like a key, otherwise its address. */
+/** The caller's key: what it states, if it looks like a key, otherwise its address (behind a trusted proxy, the forwarded one). */
 export const keyOf = (incoming: IncomingMessage) => {
   const stated = incoming.headers[KEY_HEADER]
   if (typeof stated === 'string' && KEY.test(stated)) return stated
-  return `ip:${incoming.socket.remoteAddress ?? 'unknown'}`
+  return `ip:${clientAddress(incoming)}`
 }
 
 export const createDoor = ({ app, cell, name, from, sloMs, host = '127.0.0.1', admit, onRefused, admission, secret, rules }: DoorOptions): Door => {

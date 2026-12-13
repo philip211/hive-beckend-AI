@@ -18,6 +18,11 @@ import { RULE_LIGHT_SECONDS, type AnomalyKind, type GuardAnomaly, type GuardRule
  * - slowdown: a route's p95 well above its usual; for the queen, no rule;
  * - heavy-read: one key takes far more rows a request than the route usually gives; reported only.
  *
+ * An address is not a person (ADR-0010): behind a mobile operator's CGNAT or an office's NAT one address
+ * is thousands of people. So a caller known only by its address (key ip:<address>) is never limited for a
+ * flood (reported only), and blocked only on strong evidence (IP_ENUM_MIN_404 not-found answers, IP_ENUM_SHARE
+ * of its requests) and for IP_BLOCK_SECONDS. The weapon is the key a frontend states.
+ *
  * Every anomaly is said once a REPEAT_MS for the same kind, place and key: a flood that goes on does
  * not fill the audit with copies. A rule the guard sets is light by definition (a limit, or a block of at
  * most fifteen minutes) and ends on its own; anything heavier is a person's decision.
@@ -29,6 +34,10 @@ const ALPHA = 0.2
 
 const ENUM_MIN_404 = 20
 const ENUM_SHARE = 0.5
+/** An address walking ids: blocked only past these, and briefly. */
+export const IP_ENUM_MIN_404 = 100
+export const IP_ENUM_SHARE = 0.9
+export const IP_BLOCK_SECONDS = 120
 const FLOOD_MIN_RPS = 20
 const FLOOD_RATIO = 10
 const FLOOD_SHARE = 0.3
@@ -54,6 +63,8 @@ export type Verdict = { anomalies: GuardAnomaly[]; rules: GuardRule[] }
 
 const short = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 8)
 const UNKEYED = new Set(['*', 'unsigned'])
+/** A caller known only by its address: maybe thousands of people behind one NAT. */
+export const isAddressKey = (key: string) => key.startsWith('ip:')
 
 const median = (values: number[]) => {
   if (!values.length) return 0
@@ -92,7 +103,7 @@ export const createGuard = ({ act, now = () => Date.now() }: GuardOptions) => {
 
   const ruleFor = (summary: PollenSummary, anomaly: GuardAnomaly, action: GuardRule['action'], perSecond?: number): GuardRule | null => {
     if (!act || !anomaly.key || underRule(summary.app, anomaly.key)) return null
-    const until = now() + RULE_LIGHT_SECONDS * 1000
+    const until = now() + (isAddressKey(anomaly.key) ? IP_BLOCK_SECONDS : RULE_LIGHT_SECONDS) * 1000
     ruled.set(`${summary.app}\u0000${anomaly.key}`, until)
     return {
       id: `${action}-${summary.app}-${short(anomaly.key)}-${now().toString(36)}`,
@@ -132,6 +143,9 @@ export const createGuard = ({ act, now = () => Date.now() }: GuardOptions) => {
         for (const line of lines) {
           if (UNKEYED.has(line.key) || underRule(summary.app, line.key) || line.notFound < ENUM_MIN_404 || line.notFound / Math.max(1, line.requests - line.refused) < ENUM_SHARE) continue
           raised = true
+          // an address is blocked only on strong evidence: below it, said, not acted on
+          const address = isAddressKey(line.key)
+          const strong = !address || (line.notFound >= IP_ENUM_MIN_404 && line.notFound / Math.max(1, line.requests - line.refused) >= IP_ENUM_SHARE)
           if (!fresh('enumeration', place, line.key)) continue
           const anomaly: GuardAnomaly = {
             id: anomalyId('enumeration', summary, line.key),
@@ -143,10 +157,10 @@ export const createGuard = ({ act, now = () => Date.now() }: GuardOptions) => {
             severity: 'high',
             observed: line.notFound,
             usual: null,
-            explanation: `ключ ${line.key} перебирает чужие номера на ${route}: ${line.notFound} из ${line.requests} запросов за ${seconds.toFixed(0)} с ушли в пустоту (404)`,
+            explanation: `ключ ${line.key} перебирает чужие номера на ${route}: ${line.notFound} из ${line.requests} запросов за ${seconds.toFixed(0)} с ушли в пустоту (404)${address ? (strong ? `; это адрес, за ним могут быть многие: блок только на ${IP_BLOCK_SECONDS / 60} мин` : '; это адрес, за ним могут быть многие: признак слабый, не блокирую') : ''}`,
             traces: tracesOf(summary, route, line.key),
           }
-          const rule = ruleFor(summary, anomaly, 'block')
+          const rule = strong ? ruleFor(summary, anomaly, 'block') : null
           if (rule) {
             anomaly.rule = rule.id
             rules.push(rule)
@@ -177,10 +191,10 @@ export const createGuard = ({ act, now = () => Date.now() }: GuardOptions) => {
             severity: 'high',
             observed: Math.round(rps),
             usual: Math.round(usualKey * 10) / 10,
-            explanation: `ключ ${line.key} шлёт ${Math.round(rps)} запросов в секунду на ${route}, обычный ключ ${usualKey.toFixed(1)}; это ${Math.round((line.requests / requests) * 100)}% маршрута: ограничиваю его до ${perSecond} в секунду`,
+            explanation: `ключ ${line.key} шлёт ${Math.round(rps)} запросов в секунду на ${route}, обычный ключ ${usualKey.toFixed(1)}; это ${Math.round((line.requests / requests) * 100)}% маршрута: ${isAddressKey(line.key) ? 'это адрес, за ним могут быть многие (NAT): не ограничиваю, только сообщаю' : `ограничиваю его до ${perSecond} в секунду`}`,
             traces: tracesOf(summary, route, line.key),
           }
-          const rule = ruleFor(summary, anomaly, 'limit', perSecond)
+          const rule = isAddressKey(line.key) ? null : ruleFor(summary, anomaly, 'limit', perSecond)
           if (rule) {
             anomaly.rule = rule.id
             rules.push(rule)

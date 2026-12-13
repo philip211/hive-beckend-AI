@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ClientVersion, ContractDeclaration, Platform } from '@hive/contracts'
 import type { Queryable } from './census.ts'
+import { timed } from './stalls.ts'
 
 /**
  * Sessions of the entrance: one per launch of a frontend, continued by its later hellos (a token
@@ -228,14 +229,14 @@ export const openSessions = async ({ db, log = () => {}, flushEveryMs = 2_000, l
     }
   }
   const flush = () => (flushing ??= write().finally(() => (flushing = null)))
-  const timer = setInterval(() => void flush(), flushEveryMs)
+  const timer = setInterval(timed('sessions flush', () => void flush()), flushEveryMs)
   timer.unref()
   // Declarations other instances kept, and sessions nobody came back to in a month.
   const hourly = setInterval(() => {
     void db.query('DELETE FROM sessions WHERE last_seen < to_timestamp($1::float8 / 1000)', [now() - KEEP_MS]).catch(report)
   }, 3_600_000)
   hourly.unref()
-  const minutely = setInterval(() => void loadDeclarations().catch(report), 60_000)
+  const minutely = setInterval(timed('sessions declarations', () => void loadDeclarations().catch(report)), 60_000)
   minutely.unref()
 
   /** The session another instance (or this one before a restart) started, if Postgres answers in time. */

@@ -11,16 +11,19 @@ import { createRegistry } from './registry.ts'
 /** An instance that lives in memory: ready or not as told, and exits when stopped or crashed. */
 const fakeRunner = (readiness: boolean[] = []) => {
   const started: (Instance & { crash: () => void; stopped: boolean })[] = []
+  const marks: string[] = []
   let port = 9000
   const runner = async () => {
     let exit = () => {}
     const exited = new Promise<void>((resolve) => (exit = resolve))
     const ready = readiness.shift() ?? true
-    const instance = {
-      id: `i${started.length + 1}`,
+    const id = `i${started.length + 1}`
+    const instance: Instance & { crash: () => void; stopped: boolean } = {
+      id,
       port: ++port,
       exited,
       stopped: false,
+      mark: (trial) => void marks.push(`${id}:${trial}`),
       ready: async () => ready,
       stop: async () => {
         instance.stopped = true
@@ -31,7 +34,7 @@ const fakeRunner = (readiness: boolean[] = []) => {
     started.push(instance)
     return instance
   }
-  return { runner, started }
+  return { runner, started, marks }
 }
 
 const recorder = () => {
@@ -63,7 +66,7 @@ describe('the pool of a cell', () => {
     const { runner, started } = fakeRunner()
     const { front, last } = recorder()
     const pool = createPool({ name: 'orders', runner, front, log: quiet, backoffMs: [0] })
-    pool.adopt(adopted)
+    await pool.adopt(adopted)
     expect(last()).toEqual([9001, 9002])
     await pool.start(1)
     expect(started).toHaveLength(0)
@@ -71,6 +74,24 @@ describe('the pool of a cell', () => {
     left.started[0]!.crash()
     while (started.length === 0 || pool.count() < 2) await new Promise((resolve) => setTimeout(resolve, 5))
     expect(last()).toEqual([9002, 9001])
+  })
+
+  it('takes back a canary the last orchestrator left (its verdict is lost), and puts a held instance back in rotation', async () => {
+    const left = fakeRunner()
+    const [plain, canary, held] = [await left.runner(), await left.runner(), await left.runner()]
+    canary!.trial = 'canary'
+    held!.trial = 'held'
+    const { runner, started } = fakeRunner()
+    const { front, last } = recorder()
+    const pool = createPool({ name: 'orders', runner, front, log: quiet })
+    await pool.adopt([plain!, canary!, held!])
+    expect(left.started[1]!.stopped).toBe(true)
+    expect(last()).toEqual([9001, 9003])
+    expect(pool.count()).toBe(2)
+    expect(pool.canaryInstance()).toBeNull()
+    expect(left.marks).toEqual(['i3:null'])
+    await pool.start(2)
+    expect(started).toHaveLength(0)
   })
 
   it('remembers the instances it runs in a file per cell, and forgets one that left', () => {
@@ -83,6 +104,11 @@ describe('the pool of a cell', () => {
       registry.add('letok.orders', { ...entry, id: 'b2', port: 9002 })
       expect(registry.read('letok.orders').map((known) => known.id)).toEqual(['a1', 'b2'])
       registry.remove('letok.orders', 'a1')
+      expect(registry.read('letok.orders')).toEqual([{ ...entry, id: 'b2', port: 9002 }])
+      // a canary's mark, so the next orchestrator does not take it for an ordinary instance
+      registry.mark('letok.orders', 'b2', 'canary')
+      expect(registry.read('letok.orders')[0]!.trial).toBe('canary')
+      registry.mark('letok.orders', 'b2', null)
       expect(registry.read('letok.orders')).toEqual([{ ...entry, id: 'b2', port: 9002 }])
       writeFileSync(join(dir, 'letok.receipts.json'), 'not json')
       expect(registry.read('letok.receipts')).toEqual([])
@@ -186,7 +212,7 @@ describe('the pool of a cell', () => {
 
 describe('a canary in the pool', () => {
   it('adding: the new instance gets its share until the verdict; promote gives it the full share', async () => {
-    const { runner } = fakeRunner()
+    const { runner, marks } = fakeRunner()
     const { front, last, canary } = recorder()
     const pool = createPool({ name: 'orders', runner, front, log: quiet })
     await pool.start(1)
@@ -196,7 +222,9 @@ describe('a canary in the pool', () => {
     expect(pool.canaryInstance()).toBe('i2')
     // nothing else changes the cell meanwhile
     expect((await pool.scale(1, 2)).reason).toContain('уже идёт другое изменение')
+    expect(marks).toEqual(['i2:canary'])
     expect(await pool.promote()).toEqual({ applied: true, reason: 'orders: 1 → 2, канарейка i2 получает полную долю' })
+    expect(marks).toEqual(['i2:canary', 'i2:null'])
     expect(last()).toEqual([9001, 9002])
     expect(canary()).toBeUndefined()
     expect(pool.count()).toBe(2)

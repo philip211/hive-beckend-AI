@@ -51,6 +51,14 @@ describe('tokens', () => {
   const key = loadSigningKey()
   const claims = { iss: 'hive:test', aud: 'letok', sub: 'session-1', scope: 'anon data@1.0.0' }
 
+  it('reads its key from one line of a settings file, the PEM’s line breaks written as \\n', () => {
+    const pem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    const oneLine = pem.trim().replace(/\n/g, '\\n')
+    expect(oneLine).not.toContain('\n')
+    expect(loadSigningKey(oneLine).kid).toBe(loadSigningKey(pem).kid)
+    expect(loadSigningKey(oneLine).ephemeral).toBe(false)
+  })
+
   it('signs tokens that a cell can check with the published keys', () => {
     const token = signToken(key, claims, 300, NOW)
     const checked = verifyToken(token, jwks([key]), 'letok', NOW)

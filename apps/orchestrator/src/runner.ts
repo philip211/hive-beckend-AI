@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { closeSync, existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { SUPERVISOR_HEADER } from '@hive/cell-kit'
 import type { Instance, Runner } from './pool.ts'
 import type { Registered, Registry } from './registry.ts'
+import { followLog, logFileOf, openLog } from './logs.ts'
 
 /**
  * Runs one instance of a cell as a child process: `node src/main.ts` in the cell's folder, with the
@@ -21,6 +22,9 @@ import type { Registered, Registry } from './registry.ts'
  * (cell-kit); the next orchestrator adopts it (adoptRunning) and drives it over HTTP instead of IPC.
  * A stop of the orchestrator itself (SIGINT, SIGTERM) still drains every instance: that is the hive
  * stopping, not restarting.
+ *
+ * The instance's stdout and stderr go to a file (logs.ts), which the orchestrator follows into its own
+ * terminal; the next orchestrator follows the same file, so an adopted instance is heard again.
  */
 
 const STOP_TIMEOUT_MS = 20_000
@@ -48,17 +52,10 @@ const isReady = async (port: number) => {
   }
 }
 
-/** Prefixes every line of a stream, so the instances of all cells can share one terminal. */
-const prefixed = (prefix: string, write: (text: string) => void) => {
-  let rest = ''
-  return (chunk: Buffer) => {
-    const lines = (rest + chunk.toString()).split('\n')
-    rest = lines.pop() ?? ''
-    for (const line of lines) write(`${prefix} ${line}\n`)
-  }
-}
+/** Where the lines an instance writes end up in the orchestrator's terminal. */
+const toTerminal = (text: string) => void process.stdout.write(text)
 
-export const processRunner = (cell: { id?: string; name: string; dir: string; heapMb?: number }, registry?: Registry): Runner => async () => {
+export const processRunner = (cell: { id?: string; name: string; dir: string; heapMb?: number }, registry?: Registry, logDir?: string): Runner => async () => {
   const id = randomBytes(3).toString('hex')
   const port = await freePort()
   const token = randomBytes(24).toString('base64url')
@@ -67,16 +64,24 @@ export const processRunner = (cell: { id?: string; name: string; dir: string; he
   const envFiles = ['--env-file=.env.example', ...(existsSync(join(cell.dir, '.env')) ? ['--env-file=.env'] : [])]
   // the manifest's resources.memory, as the ceiling of the instance's heap (quota.ts)
   const heap = cell.heapMb ? [`--max-old-space-size=${cell.heapMb}`] : []
-  const child = spawn(process.execPath, [...heap, ...envFiles, 'src/main.ts'], { cwd: cell.dir, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: true, windowsHide: true })
-  if (registry && cell.id && child.pid) registry.add(cell.id, { id, pid: child.pid, port, token, startedAt: new Date().toISOString() })
-  const prefix = `[${cell.name}#${id}]`
-  child.stdout!.on('data', prefixed(prefix, (text) => process.stdout.write(text)))
-  child.stderr!.on('data', prefixed(prefix, (text) => process.stderr.write(text)))
+  // without a folder for logs (tests), the lines go nowhere rather than to a pipe the instance would outlive
+  const log = logDir ? logFileOf(logDir, cell.name, id) : undefined
+  const fd = log && logDir ? openLog(log, logDir) : 'ignore'
+  let child: ReturnType<typeof spawn>
+  try {
+    child = spawn(process.execPath, [...heap, ...envFiles, 'src/main.ts'], { cwd: cell.dir, env, stdio: ['ignore', fd, fd, 'ipc'], detached: true, windowsHide: true })
+  } finally {
+    // the instance has its own copy of the file now
+    if (typeof fd === 'number') closeSync(fd)
+  }
+  if (registry && cell.id && child.pid) registry.add(cell.id, { id, pid: child.pid, port, token, startedAt: new Date().toISOString(), ...(log ? { log } : {}) })
+  const following = log ? followLog(log, `[${cell.name}#${id}]`, toTerminal) : undefined
 
   let gone = false
   const exited = new Promise<void>((resolve) => {
     child.once('exit', () => {
       gone = true
+      following?.stop()
       if (registry && cell.id) registry.remove(cell.id, id)
       resolve()
     })
@@ -86,6 +91,7 @@ export const processRunner = (cell: { id?: string; name: string; dir: string; he
     id,
     port,
     exited,
+    ...(registry && cell.id ? { mark: (trial: 'canary' | 'held' | null) => registry.mark(cell.id!, id, trial) } : {}),
     ready: async (timeoutMs) => {
       const deadline = Date.now() + timeoutMs
       while (!gone && Date.now() < deadline) {
@@ -154,9 +160,12 @@ export const adoptRunning = async (cell: { id: string; name: string }, registry:
     let gone = false
     let settle = () => {}
     const exited = new Promise<void>((resolve) => (settle = resolve))
+    // heard again: the lines it writes from now on, in this terminal (what it wrote meanwhile is in the file)
+    const following = entry.log ? followLog(entry.log, `[${cell.name}#${entry.id}]`, toTerminal, 'end') : undefined
     const watch = setInterval(() => {
       if (alive(entry.pid)) return
       gone = true
+      following?.stop()
       clearInterval(watch)
       clearInterval(heartbeat)
       registry.remove(cell.id, entry.id)
@@ -169,6 +178,8 @@ export const adoptRunning = async (cell: { id: string; name: string }, registry:
       id: entry.id,
       port: entry.port,
       exited,
+      ...(entry.trial ? { trial: entry.trial } : {}),
+      mark: (trial) => registry.mark(cell.id, entry.id, trial),
       ready: async (timeoutMs) => {
         const deadline = Date.now() + timeoutMs
         while (!gone && Date.now() < deadline) {
@@ -188,7 +199,7 @@ export const adoptRunning = async (cell: { id: string; name: string }, registry:
         clearTimeout(timer)
       },
     })
-    log(`${cell.name}#${entry.id}: adopted, still serving on 127.0.0.1:${entry.port} (process ${entry.pid}, up since ${entry.startedAt.slice(11, 19)}); its log no longer reaches this terminal`)
+    log(`${cell.name}#${entry.id}: adopted, still serving on 127.0.0.1:${entry.port} (process ${entry.pid}, up since ${entry.startedAt.slice(11, 19)})${entry.log ? `; its log is followed again from ${entry.log}` : '; it was started without a log file, so its lines do not reach this terminal'}${entry.trial ? `; it was a canary's (${entry.trial})` : ''}`)
   }
   return adopted
 }

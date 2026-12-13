@@ -22,7 +22,8 @@
     "test:integration": "turbo run test:integration",
     "hive": "node tools/hive.ts",
     "loadtest": "node tools/loadtest/run.ts",
-    "loadtest:report": "node tools/loadtest/report.ts"
+    "loadtest:report": "node tools/loadtest/report.ts",
+    "loadtest:fill": "node tools/loadtest/fill.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -5,6 +5,7 @@ import { publishPollen } from '@hive/cell-kit'
 import { createAdmission, createDoor, createRuleTable, type Admission, type Door } from '@hive/door'
 import type { NatsConnection } from '@nats-io/transport-node'
 import { createQuota, type Quota } from './quota.ts'
+import { timed } from './stalls.ts'
 
 /**
  * The direct path (ADR-0010, stage 3): a cell's HTTP served by the entrance, with the orchestrator out of
@@ -143,9 +144,9 @@ export const createCellPath = ({ connection, config, secret, log, quota = create
     log('cells: listening for routing and the guard’s rules')
   }
   subscribe()
-  const busTimer = setInterval(subscribe, 1_000)
+  const busTimer = setInterval(timed('cells subscribe', subscribe), 1_000)
   busTimer.unref()
-  const pollenTimer = setInterval(() => {
+  const pollenTimer = setInterval(timed('cells pollen', () => {
     const nc = connection()
     for (const entry of entries.values()) {
       const summary = entry.door.takePollen()
@@ -160,7 +161,7 @@ export const createCellPath = ({ connection, config, secret, log, quota = create
       if (publish) publish(summary)
       else publishPollen(nc, summary, 'cell://_system/entrance/cells')
     }
-  }, POLLEN_EVERY_MS)
+  }), POLLEN_EVERY_MS)
   pollenTimer.unref()
 
   const refuse = (response: ServerResponse, status: number, message: string) => {

@@ -14,6 +14,7 @@ import { createEntrance } from './entrance.ts'
 import { createCellPath } from './cells.ts'
 import { createQuota } from './quota.ts'
 import { loadSigningKey } from './tokens.ts'
+import { timed, watchEventLoop } from './stalls.ts'
 
 /**
  * Starts the entrance from hive.config.yaml at the repository root.
@@ -183,6 +184,8 @@ const entrance = await createEntrance({
     : {}),
   log,
 })
+// where the event loop goes: stalls and the periodic work over 10 ms, named in the log (stalls.ts)
+const loop = watchEventLoop(log)
 log(`listening on ${process.env.HOST ?? '127.0.0.1'}:${entrance.port}${worker ? ` (process ${worker.id} of ${worker.of}, the quota dealt by demand)` : ''}, apps ${Object.keys(config.apps).join(', ')}`)
 
 // Who comes to each app, and which frontend versions the contract now breaks: for the console and the guardian.
@@ -199,7 +202,7 @@ const reportClients = async () => {
   }
 }
 // the census is shared in Postgres: one process of several says it for all
-const clientsTimer = setInterval(() => void (speaks ? reportClients() : Promise.resolve()).catch((error: Error) => log(`clients report failed: ${error.message}`)), 10_000)
+const clientsTimer = setInterval(timed('clients report', () => void (speaks ? reportClients() : Promise.resolve()).catch((error: Error) => log(`clients report failed: ${error.message}`))), 10_000)
 clientsTimer.unref()
 
 // Every 5 s each app's use of its quota (hive.sys.quota.usage.<app>): what the queen reads to see an app pressed
@@ -213,19 +216,19 @@ const publishUsage = (reports: QuotaUsage[]) => {
     if (nc) void publishEvent(nc, QuotaUsageReported, QuotaUsageReported.create(report, { source, subject: `quota:${report.app}` })).catch(() => undefined)
   }
 }
-const usageTimer = setInterval(() => {
+const usageTimer = setInterval(timed('quota usage', () => {
   const reports = quota.report(Object.fromEntries(Object.entries(config.apps).map(([app, entry]) => [app, entry.quotas.rpsApp])))
   if (worker) process.send?.({ hive: 'usage', reports })
   else publishUsage(reports)
-}, USAGE_EVERY_MS)
+}), USAGE_EVERY_MS)
 usageTimer.unref()
 // one of several: the primary hears this process's demand each second and deals the quota's parts by it
-const demandTimer = worker ? setInterval(() => process.send?.({ hive: 'demand', counts: quota.demand() }), 1_000) : null
+const demandTimer = worker ? setInterval(timed('quota demand', () => process.send?.({ hive: 'demand', counts: quota.demand() })), 1_000) : null
 demandTimer?.unref()
-const refusalsTimer = setInterval(() => {
+const refusalsTimer = setInterval(timed('quota refusals', () => {
   for (const [app, count] of refusedInMinute) log(`quota: ${app}: ${count} request(s) refused over rpsApp ${config.apps[app]?.quotas.rpsApp} in the last minute`)
   refusedInMinute.clear()
-}, 60_000)
+}), 60_000)
 refusalsTimer.unref()
 
 // The last counts go to Postgres before the process ends.
@@ -233,6 +236,7 @@ const stop = () =>
   void entrance
     .close()
     .then(() => [clientsTimer, usageTimer, refusalsTimer, demandTimer].forEach((timer) => timer && clearInterval(timer)))
+    .then(() => loop.stop())
     .then(() => cells?.close())
     .then(() => census.close())
     .then(() => sessions.close())

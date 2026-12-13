@@ -16,6 +16,7 @@ import {
   type Welcome,
 } from '@hive/contracts'
 import { compileCheck } from '@hive/contracts/validate'
+import { clientAddress, FORWARDED_HEADER, plainAddress, proxyTrust } from '@hive/door'
 import { createApi, type ApiOptions } from './api.ts'
 import { contractDeclaration, hashDeclaration } from './contract.ts'
 import { CATALOG, negotiate, type Release } from './catalog.ts'
@@ -23,6 +24,7 @@ import { createMemoryCensus, type Census, type CensusEntry } from './census.ts'
 import { createMemorySessions, type Sessions } from './sessions.ts'
 import { checkInitData } from './telegram.ts'
 import { jwks, loadSigningKey, signToken, type SigningKey } from './tokens.ts'
+import { measure, timed } from './stalls.ts'
 
 export const HELLO_PATH = '/v1/hello'
 /** The oldest SDK the entrance still talks to. */
@@ -178,10 +180,13 @@ export const createEntrance = (options: EntranceOptions): Promise<Entrance> => {
     const time = now()
     const reports: EntranceClients[] = []
     for (const [appId, app] of Object.entries(current().apps)) {
-      const declaration = contractDeclaration(appId, app, catalog, time)
-      const hash = hashDeclaration(declaration)
+      const { declaration, hash } = measure(`clients report: ${appId}: contract`, () => {
+        const declaration = contractDeclaration(appId, app, catalog, time)
+        return { declaration, hash: hashDeclaration(declaration) }
+      })
       sessions.remember(hash, declaration)
       const versions = await sessions.versions(appId, time)
+      const compatible = measure(`clients report: ${appId}: compatibility of ${versions.length} version(s)`, () => compatibilityReport(versions, { hash, declaration }, sessions.declarationOf))
       const window = windowOf(appId)
       if (take) windows.delete(appId)
       reports.push({
@@ -193,7 +198,7 @@ export const createEntrance = (options: EntranceOptions): Promise<Entrance> => {
         active: versions.reduce((sum, version) => sum + version.active, 0),
         sessions: versions.reduce((sum, version) => sum + version.sessions, 0),
         contract: hash,
-        versions: compatibilityReport(versions, { hash, declaration }, sessions.declarationOf)
+        versions: compatible
           .slice(0, 20)
           .map(({ changes, lastSeen, ...version }) => ({
             ...version,
@@ -319,11 +324,16 @@ export const createEntrance = (options: EntranceOptions): Promise<Entrance> => {
     response.end(JSON.stringify(body))
   }
 
+  const blocked = options.cells?.blocked
   // Uploads stream through, so a request may take up to two minutes to arrive; the headers still ten seconds.
   const http = createServer({ headersTimeout: 10_000, requestTimeout: 120_000 }, (request, response) => {
-    const address = request.socket.remoteAddress ?? 'unknown'
+    // the caller: behind a trusted proxy, the address it forwarded (a header from anyone else is not believed)
+    const peer = request.socket.remoteAddress ?? 'unknown'
+    const address = clientAddress(request)
     const path = (request.url ?? '/').split('?')[0]
     const origin = request.headers.origin
+    // a blocked caller behind our proxy: the connection is the proxy's, shared with others, so it is refused per request
+    if (blocked && address !== plainAddress(peer) && blocked(address)) return send(response, 403, { error: 'blocked', message: 'адрес заблокирован' })
 
     if (request.method === 'OPTIONS' && path === HELLO_PATH) {
       // A preflight does not say which app it is for: any app's origin may ask, the hello itself decides.
@@ -363,7 +373,7 @@ export const createEntrance = (options: EntranceOptions): Promise<Entrance> => {
     if (options.cells?.handle(request, response, path)) return
     // Who connected, by app, platform and version: only from this machine until the console has sign-in.
     // `apps` says which apps the entrance knows right now; public answers never do (see unknown_app).
-    if (request.method === 'GET' && path === '/v1/census' && LOOPBACK.has(address)) {
+    if (request.method === 'GET' && path === '/v1/census' && LOOPBACK.has(peer) && !request.headers[FORWARDED_HEADER]) {
       const reader = origin && consoleOrigins.includes(origin) ? origin : undefined
       // each app's frontend versions against its contract now, without starting a new window
       void clients(false)
@@ -376,20 +386,21 @@ export const createEntrance = (options: EntranceOptions): Promise<Entrance> => {
   })
 
   // Old nonces and quiet addresses are forgotten once a minute.
-  const sweep = setInterval(() => {
+  const sweep = setInterval(timed('hello sweep', () => {
     const time = now()
     nonces.forEach((until, nonce) => until <= time && nonces.delete(nonce))
     buckets.forEach((bucket, address) => time - bucket.at > 60_000 && buckets.delete(address))
-  }, 60_000)
+  }), 60_000)
   sweep.unref()
 
   return new Promise((resolve, reject) => {
     http.once('error', reject)
     // the guard's blocks of an address: dropped as the connection opens, before a byte of the request is read
-    const blocked = options.cells?.blocked
+    // (a proxy's connection is never dropped here: its callers are told apart per request, above)
     if (blocked) {
       http.on('connection', (socket) => {
-        if (blocked(socket.remoteAddress)) socket.destroy()
+        const peer = socket.remoteAddress && plainAddress(socket.remoteAddress)
+        if (!proxyTrust().trusted(peer) && blocked(peer)) socket.destroy()
       })
     }
     http.listen(port, host, () => {

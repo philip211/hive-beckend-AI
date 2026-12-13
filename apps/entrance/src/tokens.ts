@@ -32,7 +32,9 @@ const kidOf = (publicKey: KeyObject) => createHash('sha256').update(publicKey.ex
  */
 export const loadSigningKey = (pem?: string): SigningKey => {
   if (pem) {
-    const privateKey = createPrivateKey(pem)
+    // a file of environment settings (systemd's EnvironmentFile) holds one line per value: the PEM's line
+    // breaks come written as \n there
+    const privateKey = createPrivateKey(pem.includes('\n') ? pem : pem.replace(/\\n/g, '\n'))
     if (privateKey.asymmetricKeyType !== 'ed25519') throw new Error('HIVE_ENTRANCE_KEY must be an Ed25519 private key')
     const publicKey = createPublicKey(privateKey)
     return { kid: kidOf(publicKey), privateKey, publicKey, ephemeral: false }

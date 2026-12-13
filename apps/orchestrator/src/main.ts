@@ -36,6 +36,7 @@ import { heapCeilingMb, readAppRates } from './quota.ts'
 import { readQuota, writeQuota } from './quotaConfig.ts'
 import { adoptRunning, processRunner } from './runner.ts'
 import { createRegistry } from './registry.ts'
+import { sweepLogs } from './logs.ts'
 import { askPlanner, buildIndex, dropIndex, dropIndexMigration, indexMigration, trialIndex } from './storage.ts'
 
 /**
@@ -104,16 +105,20 @@ const applyRates = () => {
 
 /** The instances this machine's orchestrator runs (registry.ts): the next one adopts those still running. */
 const registry = createRegistry(join(root, '.hive', 'instances'))
+/** Each instance's log (logs.ts); the ones of instances long gone are removed. */
+const logDir = join(root, '.hive', 'logs')
+const swept = sweepLogs(logDir, new Set(cells.flatMap((cell) => registry.read(cell.manifest.id).flatMap((entry) => (entry.log ? [entry.log] : [])))))
+if (swept) log(`removed ${swept} instance log(s) older than three days from ${logDir}`)
 
 for (const cell of cells) {
   const app = cell.manifest.app
   const door = createDoor({ app, cell: cell.name, name: cell.name, from: 'orchestrator', sloMs: cell.manifest.slo.p95Ms })
   doorsByCell.set(`${app}.${cell.name}`, door)
   const heapMb = heapCeilingMb(cell.manifest.resources.memory)
-  const pool = createPool({ name: cell.name, runner: processRunner({ ...cell, id: cell.manifest.id, heapMb }, registry), front: door, log })
+  const pool = createPool({ name: cell.name, runner: processRunner({ ...cell, id: cell.manifest.id, heapMb }, registry, logDir), front: door, log })
   pools.set(cell.manifest.id, pool)
   // the instances the last orchestrator left serving go on serving: the entrance never loses its ports
-  pool.adopt(await adoptRunning({ id: cell.manifest.id, name: cell.name }, registry, log))
+  await pool.adopt(await adoptRunning({ id: cell.manifest.id, name: cell.name }, registry, log))
   const adopted = pool.count()
   const count = Math.max(1, cell.manifest.resources.minInstances)
   await pool.start(count)

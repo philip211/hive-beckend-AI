@@ -9,7 +9,8 @@
  *   npm run hive -- status   containers, streams and consumers
  *   npm run hive -- down     stop everything (add -v to drop the data)
  *   npm run hive -- config   check hive.config.yaml against its schema and rules
- *   npm run hive -- infra-config  regenerate nats.conf, init.sql and the PgBouncer files from the cell manifests
+ *   npm run hive -- infra-config  regenerate nats.conf, init.sql and the PgBouncer files from the cell manifests;
+ *                                 a running NATS or PgBouncer is made to read what changed (SIGHUP, or a NATS restart)
  *   npm run hive -- scan <path> [--json]  read a frontend and propose its backend as a diff (changes nothing)
  *   npm run hive -- codegen <app> [--out <file>]  typed client for the app's frontend, from its collections
  *   npm run hive -- app create <id> [--title, --platform, --domain, --scan <folder>]  a new app's entry in hive.config.yaml
@@ -31,7 +32,7 @@ import { buildPlan, formatPlan, scanProject } from '@hive/scan'
 import { APP_ID, appIdFrom, CONFIG_PLATFORM, configEntry, entryYaml, newDevKey, sdkSnippet, type WizardPlatform } from '@hive/scan/entry'
 import { jetstreamManager } from '@nats-io/jetstream'
 import { spawn } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parse } from 'yaml'
@@ -283,10 +284,53 @@ const checkConfig = async () => {
   console.log(`hive.config.yaml is valid: hive ${config.hive.name}, apps ${Object.keys(config.apps).join(', ')}; ${MANIFESTS.length} cell manifests are sound, ${GENERATED.map(({ path: parts }) => parts.at(-1)).join(', ')} match them`)
 }
 
+/** The compose services running now; none if Docker does not answer. */
+const runningServices = () =>
+  new Promise<Set<string>>((resolve) => {
+    const child = spawn('docker', [...compose, 'ps', '--status', 'running', '--services'], { cwd: root })
+    let output = ''
+    child.stdout?.on('data', (chunk) => (output += chunk))
+    child.on('error', () => resolve(new Set()))
+    child.on('exit', (code) => resolve(code === 0 ? new Set(output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) : new Set()))
+  })
+
+/**
+ * Writes the generated files, and makes the running services read the ones that changed: a config a
+ * person must remember to signal is a config that is silently not in force (NATS kept the old
+ * permissions once, and the entrance's usage reports were refused). nats.conf goes through
+ * applyNatsConfig (SIGHUP, or a restart when accounts changed, then the streams), the PgBouncer files
+ * through SIGHUP. init.sql runs only on a fresh volume; system.sql on the next `up`.
+ */
 const infraConfig = async () => {
   const derived = derive(readHiveConfig())
-  for (const { path: parts, render } of GENERATED) writeFileSync(join(root, ...parts), render(MANIFESTS, derived))
-  console.log(`wrote ${GENERATED.map(({ path: parts }) => parts.join('/')).join(', ')} for ${MANIFESTS.map((manifest) => manifest.id).join(', ')}`)
+  const changed = new Set<string>()
+  for (const { path: parts, render } of GENERATED) {
+    const file = join(root, ...parts)
+    const text = render(MANIFESTS, derived)
+    const before = existsSync(file) ? readFileSync(file, 'utf8') : null
+    if (before === text) continue
+    writeFileSync(file, text)
+    changed.add(parts.join('/'))
+  }
+  console.log(changed.size ? `wrote ${[...changed].join(', ')} for ${MANIFESTS.map((manifest) => manifest.id).join(', ')}` : 'the generated files already match the manifests: nothing written')
+  if (changed.size === 0) return
+  const running = await runningServices()
+  if (changed.has('infra/nats/nats.conf')) {
+    if (!running.has('nats')) console.log('NATS is not running: it reads the new nats.conf when it starts')
+    else {
+      await applyNatsConfig()
+      await ensureAllStreams()
+      console.log('NATS reads the new nats.conf')
+    }
+  }
+  if (changed.has('infra/pgbouncer/pgbouncer.ini') || changed.has('infra/pgbouncer/userlist.txt')) {
+    if (!running.has('pgbouncer')) console.log('PgBouncer is not running: it reads the new files when it starts')
+    else {
+      await run('docker', [...compose, 'kill', '-s', 'HUP', 'pgbouncer'])
+      console.log('PgBouncer reads the new pgbouncer.ini and userlist.txt')
+    }
+  }
+  if (changed.has('infra/postgres/system.sql')) console.log('system.sql changed: npm run hive -- up applies it')
 }
 
 /** Reads only: the plan is printed for a person to review, nothing is created. */

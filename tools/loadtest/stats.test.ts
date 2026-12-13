@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { fromCsv, NEVER_SENT, outcomeOf, percentile, seeded, spread, toCsv, type RequestRecord } from './stats.ts'
-import { roleOf } from './recorders.ts'
+import { parseStat, roleOf } from './recorders.ts'
 
 describe('a load run’s arithmetic', () => {
   it('gives the same values for the same seed and others for another', () => {
@@ -45,12 +45,16 @@ describe('a load run’s arithmetic', () => {
         { pid: 4, ppid: 0, cmd: 'node  --watch src/main.ts' },
         { pid: 5, ppid: 4, cmd: 'node.exe src/main.ts' },
         { pid: 6, ppid: 0, cmd: 'node.exe apps/stream/src/main.ts --live' },
+        // npm run entrance: npm runs the workspace's start script, `node src/main.ts` in apps/entrance
+        { pid: 7, ppid: 0, cmd: 'node.exe npm-cli.js run start -w @hive/entrance' },
+        { pid: 9, ppid: 7, cmd: 'C:\\WINDOWS\\system32\\cmd.exe /d /s /c node src/main.ts' },
+        { pid: 8, ppid: 9, cmd: 'node.exe src/main.ts' },
       ].map((proc) => [proc.pid, proc]),
     )
     const heap = { '192': 'orders', '96': 'receipts' }
     assert.deepEqual(
       [...procs.values()].map((proc) => roleOf(proc, procs, 99, heap)),
-      ['orchestrator', 'cell:orders', 'cell:receipts', 'other', 'services', 'stream'],
+      ['orchestrator', 'cell:orders', 'cell:receipts', 'other', 'services', 'stream', 'other', 'entrance', 'entrance'],
     )
     assert.equal(roleOf({ pid: 99, ppid: 0, cmd: 'node tools/loadtest/run.ts' }, procs, 99, heap), 'generator')
     // hive dev --no-watch: no --watch-cells, the orchestrator is the parent of the cells; services run plain
@@ -62,5 +66,24 @@ describe('a load run’s arithmetic', () => {
       ].map((proc) => [proc.pid, proc]),
     )
     assert.deepEqual([...plain.values()].map((proc) => roleOf(proc, plain, 99, heap)), ['orchestrator', 'cell:orders', 'services'])
+  })
+
+  it('names a server’s services by the full path systemd starts them with', () => {
+    const procs = new Map(
+      [
+        { pid: 1, ppid: 0, cmd: '/usr/bin/node /opt/hive/apps/orchestrator/src/main.ts' },
+        { pid: 2, ppid: 1, cmd: '/usr/bin/node --max-old-space-size=192 --env-file=.env.example src/main.ts' },
+        { pid: 3, ppid: 0, cmd: '/usr/bin/node /opt/hive/apps/queen/src/main.ts' },
+        { pid: 4, ppid: 0, cmd: '/usr/bin/node /opt/hive/apps/entrance/src/main.ts' },
+        { pid: 5, ppid: 0, cmd: '/usr/bin/node /opt/hive/apps/stream/src/main.ts --live' },
+      ].map((proc) => [proc.pid, proc]),
+    )
+    assert.deepEqual([...procs.values()].map((proc) => roleOf(proc, procs, 99, { '192': 'orders' })), ['orchestrator', 'cell:orders', 'services', 'entrance', 'stream'])
+  })
+
+  it('reads a /proc stat line, a name with spaces and parentheses included', () => {
+    // pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime … rss is field 24
+    const line = '4242 (node (x) y) S 1 4242 4242 0 -1 4194560 1000 0 0 0 250 50 0 0 20 0 11 0 12345 1048576000 25600 18446744073709551615'
+    assert.deepEqual(parseStat(4242, line, 100, 4096), { pid: 4242, comm: 'node (x) y', ppid: 1, cpuMs: 3000, rssBytes: 25600 * 4096 })
   })
 })
